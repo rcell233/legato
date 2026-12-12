@@ -1,0 +1,60 @@
+# Legato CPU-Only Deployment (CPU FastAPI Server + Web Frontend on one host, zero GPU required)
+#
+# Usage:
+#   cp .env.example .env
+#   docker compose -f docker-compose.cpu.yml up -d --build
+#
+# Open http://localhost:5288 in your browser.
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.cpu
+    restart: unless-stopped
+    command: ["python", "-m", "uvicorn", "backend.app:app", "--host", "0.0.0.0", "--port", "8780"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      SCORE_LIB_HOST: "0.0.0.0"
+      SCORE_LIB_PORT: "8780"
+      SCORE_LIB_MUSIC_DIR: "/music"
+      SCORE_LIB_DATA_DIR: "/data"
+      SCORE_LIB_GPU_MODE: "${SCORE_LIB_GPU_MODE:-auto}"
+      GPU_API_URL: "${GPU_API_URL:-}"
+      GPU_API_KEY: "${GPU_API_KEY:-}"
+      GPU_WEBHOOK_URL: "${GPU_WEBHOOK_URL:-}"
+      GPU_WEBHOOK_SECRET: "${GPU_WEBHOOK_SECRET:-}"
+      GPU_JOB_TIMEOUT_SEC: "${GPU_JOB_TIMEOUT_SEC:-900}"
+      GPU_POLL_INTERVAL_SEC: "${GPU_POLL_INTERVAL_SEC:-2.5}"
+      GPU_MP3_BITRATE: "${GPU_MP3_BITRATE:-160k}"
+    volumes:
+      - "${SCORE_LIB_MUSIC_DIR:-./music}:/music:ro"
+      - "${SCORE_LIB_DATA_DIR:-./data}:/data"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8780/api/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  web:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.cpu
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    command: ["node", "/app/web/serve-prod.mjs"]
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "5288"
+      API_TARGET: "http://api:8780"
+      SCORE_LIB_DATA_DIR: "/data"
+    volumes:
+      # Read-only shared data volume enables zero-copy SSD /media/* Range streaming from serve-prod.mjs
+      - "${SCORE_LIB_DATA_DIR:-./data}:/data:ro"
+    ports:
+      - "${PORT:-5288}:5288"

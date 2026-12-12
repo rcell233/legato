@@ -1,0 +1,50 @@
+# syntax=docker/dockerfile:1
+# Multi-stage CPU-only image for Legato (Web Frontend + Pure CPU FastAPI Server, zero torch/CUDA)
+
+# Stage 1: Build React + Vite production bundle
+FROM node:20-slim AS web-builder
+WORKDIR /build/web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+COPY web/ ./
+RUN npm run build
+
+# Stage 2: Lightweight Python CPU runtime + Node.js binary for zero-dep serve-prod.mjs
+FROM python:3.11-slim AS runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app \
+    SCORE_LIB_HOST=0.0.0.0 \
+    SCORE_LIB_PORT=8780 \
+    SCORE_LIB_MUSIC_DIR=/music \
+    SCORE_LIB_DATA_DIR=/data \
+    SCORE_LIB_GPU_MODE=auto \
+    HOST=0.0.0.0 \
+    PORT=5288 \
+    API_TARGET=http://127.0.0.1:8780
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ffmpeg \
+      ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy Node.js binary from Stage 1 so the same image can run either `api` or `web`
+COPY --from=web-builder /usr/local/bin/node /usr/local/bin/node
+
+WORKDIR /app
+
+COPY requirements-cpu.txt ./
+RUN pip install --no-cache-dir -r requirements-cpu.txt
+
+COPY backend/ ./backend/
+COPY tools/ ./tools/
+COPY web/serve-prod.mjs ./web/serve-prod.mjs
+COPY --from=web-builder /build/web/dist ./web/dist
+
+RUN mkdir -p /music /data
+
+EXPOSE 8780 5288
+
+# Default command starts the pure CPU FastAPI server; override in compose for `node /app/web/serve-prod.mjs`
+CMD ["python", "-m", "uvicorn", "backend.app:app", "--host", "0.0.0.0", "--port", "8780"]

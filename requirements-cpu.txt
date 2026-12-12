@@ -1,0 +1,16 @@
+# Legato Pure CPU Server Dependencies (ZERO torch / CUDA / soundfile required)
+# Install with: pip install -r requirements-cpu.txt
+
+# Web API & async HTTP client (for Remote GPU API + tests)
+fastapi>=0.110.0,<1.0.0
+uvicorn[standard]>=0.29.0
+pydantic>=2.6.0,<3.0.0
+python-multipart>=0.0.9
+httpx>=0.27.0
+
+# Audio metadata, MIDI parsing, score quantization & cover thumbnail processing
+mutagen>=1.47.0
+mido>=1.3.2
+pretty_midi>=0.2.10
+numpy>=1.26.0
+Pillow>=10.0.0

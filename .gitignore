@@ -1,0 +1,51 @@
+# Dependencies & builds
+node_modules/
+web/dist/
+web/.vite/
+*.tsbuildinfo
+coverage/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+*.egg-info/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Local runtime data, storage & databases
+data/
+music/
+gpu-storage/
+score-library-data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.db-wal
+*.db-shm
+*.db*
+
+# SoundFonts & raw audio (never commit large media blobs)
+*.sf2
+*.sf3
+*.flac
+*.wav
+*.mp3
+*.m4a
+*.opus
+
+# Editors & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log

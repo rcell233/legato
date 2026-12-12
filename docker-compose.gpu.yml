@@ -1,0 +1,74 @@
+# Legato Standalone Remote GPU Inference Service (for GCP L4/T4 or any NVIDIA GPU VM)
+# Zero SQLite, zero backend/ coupling — communicates with CPU server over HTTPS WAN `/v1` API.
+#
+# Usage:
+#   cp .env.example .env   # set GPU_API_KEY and model paths
+#   docker compose -f docker-compose.gpu.yml up -d --build
+#
+# Optional HTTPS TLS reverse proxy with Caddy (set GPU_DOMAIN & copy Caddyfile):
+#   docker compose -f docker-compose.gpu.yml --profile tls up -d
+
+services:
+  gpu-service:
+    build:
+      context: .
+      dockerfile: gpu_service/Dockerfile
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      GPU_HOST: "0.0.0.0"
+      GPU_PORT: "8790"
+      GPU_API_KEY: "${GPU_API_KEY:?Set GPU_API_KEY in .env before starting the remote GPU service}"
+      GPU_STORAGE_DIR: "/gpu-storage"
+      GPU_MODEL_ROOT: "/models"
+      HF_HOME: "${HF_HOME:-/models/cache/hf}"
+      STEM_SPLITTER_CACHE: "${STEM_SPLITTER_CACHE:-/models/cache/stem_splitter}"
+      GPU_DEVICE: "${GPU_DEVICE:-cuda}"
+      GPU_TSUMUGI_BATCH: "${GPU_TSUMUGI_BATCH:-4}"
+      GPU_MAX_QUEUE: "${GPU_MAX_QUEUE:-16}"
+      GPU_MAX_UPLOAD_MB: "${GPU_MAX_UPLOAD_MB:-120}"
+      GPU_BLOB_TTL_SEC: "${GPU_BLOB_TTL_SEC:-86400}"
+      GPU_RESULT_TTL_SEC: "${GPU_RESULT_TTL_SEC:-21600}"
+      GPU_WEBHOOK_SECRET: "${GPU_WEBHOOK_SECRET:-}"
+      GPU_MOCK_MODE: "${GPU_MOCK_MODE:-0}"
+    volumes:
+      - "${GPU_STORAGE_DIR:-./gpu-storage}:/gpu-storage"
+      - "${GPU_MODEL_ROOT:-./models}:/models:ro"
+    ports:
+      # Bound to localhost by default so external traffic goes through Caddy/Cloud LB HTTPS TLS
+      - "127.0.0.1:${GPU_PORT:-8790}:8790"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, urllib.request; req=urllib.request.Request('http://127.0.0.1:8790/v1/health', headers={'Authorization': 'Bearer ' + os.environ.get('GPU_API_KEY', '')}); urllib.request.urlopen(req, timeout=5)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["tls"]
+    restart: unless-stopped
+    depends_on:
+      - gpu-service
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - "./deploy/Caddyfile.gpu.example:/etc/caddy/Caddyfile:ro"
+      - "caddy_data:/data"
+      - "caddy_config:/config"
+    environment:
+      GPU_DOMAIN: "${GPU_DOMAIN:-gpu.legato.example.com}"
+
+volumes:
+  caddy_data:
+  caddy_config:

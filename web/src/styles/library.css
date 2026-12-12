@@ -1,0 +1,432 @@
+/* ============ Library Pagination, Search & Full Rescan Styles ============ */
+
+.lib-search-wrap {
+  position: relative;
+}
+
+.lib-search-clear {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface-3);
+  color: var(--text-2);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.lib-search-clear:hover {
+  background: var(--line-2);
+  color: var(--text);
+}
+
+.lib-rescan-btn {
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--line-2));
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface-2));
+}
+
+.lib-rescan-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface-2));
+}
+
+/* Structured scan result & progress feedback banner */
+.lib-scan-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 16px;
+  margin-bottom: 16px;
+  border-radius: var(--radius);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent) 11%, var(--surface)),
+    var(--surface) 72%
+  );
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--line));
+  font-size: 13px;
+}
+
+.lib-scan-banner.is-error {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--bad) 12%, var(--surface)),
+    var(--surface) 72%
+  );
+  border-color: color-mix(in srgb, var(--bad) 42%, var(--line));
+}
+
+.lib-scan-banner.is-warn {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--warn) 13%, var(--surface)),
+    var(--surface) 72%
+  );
+  border-color: color-mix(in srgb, var(--warn) 42%, var(--line));
+}
+
+.lib-scan-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.lib-scan-banner.is-error .lib-scan-icon {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+
+.lib-scan-banner.is-warn .lib-scan-icon {
+  background: color-mix(in srgb, var(--warn) 15%, transparent);
+  color: var(--warn);
+}
+
+.lib-scan-body {
+  display: flex;
+  align-items: center;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1;
+}
+
+.lib-scan-title {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.lib-scan-metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lib-scan-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 23px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+}
+
+.lib-scan-pill b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.lib-scan-pill.accent {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: var(--accent);
+}
+
+.lib-scan-pill.accent b {
+  color: var(--accent);
+}
+
+.lib-scan-pill.good {
+  background: var(--good-soft);
+  border-color: color-mix(in srgb, var(--good) 30%, transparent);
+  color: var(--good);
+}
+
+.lib-scan-pill.good b {
+  color: var(--good);
+}
+
+/* Status filter count badge inside segmented tabs */
+.lib-seg-count {
+  font-size: 10.5px;
+  color: var(--text-3);
+  font-weight: 400;
+}
+
+.seg button.on .lib-seg-count {
+  color: var(--accent);
+}
+
+.lib-sort-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 12.5px;
+  transition: border-color var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.lib-sort-pill:hover,
+.lib-sort-pill:focus-within {
+  border-color: var(--line-2);
+  color: var(--text);
+}
+
+.lib-sort-select {
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  padding-right: 2px;
+}
+
+.lib-sort-select option {
+  background: var(--surface);
+  color: var(--text);
+}
+
+/* Top list summary & quick pagination meta strip */
+.lib-meta-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  padding: 2px 4px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.lib-meta-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lib-meta-summary strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.lib-meta-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.lib-fetching-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--accent);
+}
+
+/* Content transition while switching pages */
+.lib-list-container {
+  transition: opacity 150ms var(--ease);
+}
+
+.lib-list-container.is-fetching {
+  opacity: 0.68;
+}
+
+/* Bottom Full Pagination Bar */
+.lib-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 18px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+  padding: 12px 18px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--elev);
+}
+
+.lib-page-info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.lib-page-info strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.lib-pagesize-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.lib-pagesize-seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  gap: 2px;
+}
+
+.lib-pagesize-seg button {
+  border: 0;
+  background: transparent;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.lib-pagesize-seg button:hover {
+  color: var(--text);
+}
+
+.lib-pagesize-seg button.on {
+  background: var(--surface-3);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+
+.lib-page-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.lib-page-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 9px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 12.5px;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background var(--dur) var(--ease),
+    border-color var(--dur) var(--ease),
+    color var(--dur) var(--ease),
+    transform var(--dur) var(--ease);
+}
+
+.lib-page-btn:hover:not(:disabled):not(.active) {
+  background: var(--surface-3);
+  border-color: var(--line-2);
+  color: var(--text);
+}
+
+.lib-page-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.lib-page-btn.active {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--accent-ink);
+  font-weight: 600;
+  box-shadow: 0 4px 12px -4px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.lib-page-btn.nav-edge {
+  padding: 0 8px;
+  gap: 3px;
+}
+
+.lib-page-ellipsis {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  height: 32px;
+  color: var(--text-3);
+  font-size: 13px;
+  user-select: none;
+}
+
+/* Quick page jump form */
+.lib-page-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.lib-page-jump-input {
+  width: 54px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line-2);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: center;
+  outline: none;
+  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+
+.lib-page-jump-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.lib-page-jump-input::-webkit-outer-spin-button,
+.lib-page-jump-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.lib-page-jump-input[type='number'] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+@media (max-width: 960px) {
+  .lib-pagination {
+    justify-content: center;
+    padding: 12px 14px;
+  }
+  .lib-page-info {
+    width: 100%;
+    justify-content: space-between;
+  }
+}
+
+@media (max-width: 680px) {
+  .lib-page-btn.hide-sm {
+    display: none;
+  }
+}

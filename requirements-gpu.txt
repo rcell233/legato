@@ -1,0 +1,32 @@
+# Legato Standalone Remote GPU Inference Service Dependencies
+# Deployed independently on a GPU VM (e.g. GCP L4 / T4 / RTX) with ZERO SQLite or backend/ coupling.
+#
+# 1. Install PyTorch + torchaudio matching your CUDA runtime first, e.g. CUDA 12.4:
+#      pip install --index-url https://download.pytorch.org/whl/cu124 torch torchaudio
+# 2. Then install this manifest:
+#      pip install -r requirements-gpu.txt
+# 3. Ensure system binaries are present: ffmpeg (with libmp3lame), libsndfile1.
+
+# FastAPI service & optional webhook client
+fastapi>=0.110.0,<1.0.0
+uvicorn[standard]>=0.29.0
+pydantic>=2.6.0,<3.0.0
+python-multipart>=0.0.9
+httpx>=0.27.0
+
+# Audio decoding, resampling helpers, lead-stem matching & model weight downloads
+numpy>=1.26.0
+soundfile>=0.12.1
+pretty_midi>=0.2.10
+huggingface_hub>=0.23.0
+
+# --- GPU ML Runtime (uncomment or install with the matching CUDA wheel index above) ---
+# torch>=2.3.0
+# torchaudio>=2.3.0
+
+# --- Vendor AI Model Packages ---
+# Provide local checkouts via GPU_MODEL_ROOT / SHEETSAGE_VENDOR_DIR / TSUMUGI_CHORDS_REPO / TSUMUGI_DIR
+# (see gpu_service/README.md and .env.example):
+#   - sheetsage2_refined (MERT encoder + beat/melody/section/key heads)
+#   - tsumugi_chords     (stereo chord recognition)
+#   - instrument_agnostic_amt (tsumugi multi-instrument transcription + stem_splitter 6-stem separation)

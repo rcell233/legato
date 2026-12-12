@@ -1,0 +1,29 @@
+# Caddyfile example for terminating HTTPS TLS in front of the Remote GCP GPU Service.
+#
+# 1. Point your DNS A record (e.g. gpu.legato.example.com) to your GCP VM external IP.
+# 2. Open TCP ports 80 and 443 in the GCP VPC firewall (keep port 8790 closed publicly!).
+# 3. Copy or edit this file and set GPU_DOMAIN, then run Caddy (host systemd or compose `--profile tls`).
+
+{$GPU_DOMAIN:gpu.legato.example.com} {
+	# Allow audio uploads up to 128 MB (160k MP3s are ~5 MB; headroom for lossless/long tracks)
+	request_body {
+		max_size 128MB
+	}
+
+	# Basic security headers
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		-Server
+	}
+
+	# Forward all /v1/* traffic directly to local gpu-service without buffering large ZIP streams
+	reverse_proxy {$GPU_UPSTREAM:gpu-service:8790} {
+		flush_interval -1
+		transport http {
+			dial_timeout 10s
+			read_timeout 300s
+			write_timeout 300s
+		}
+	}
+}

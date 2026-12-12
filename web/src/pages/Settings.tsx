@@ -1,0 +1,527 @@
+﻿import { useEffect, useRef, useState } from 'react'
+import { Link, useLocation } from 'react-router-dom'
+import {
+  ArrowRight,
+  FolderOpen,
+  Gauge,
+  HardDrive,
+  Keyboard,
+  Palette,
+  RefreshCw,
+  Save,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  TriangleAlert,
+  Volume2,
+  Wind,
+} from 'lucide-react'
+import { api } from '../api/client'
+import type { DeviceProfileDTO } from '../api/types'
+import {
+  MidiInputManager,
+  MonitorSynth,
+  type BreathCCMode,
+  type MidiAccessStatus,
+} from '../midi'
+import { useSettings } from '../state'
+import {
+  INSTRUMENT_PRESETS,
+  presetById,
+} from '../lib/instruments'
+
+const DEVICE_PRESETS: { name: string; breathCC: BreathCCMode; monitorSynth: boolean }[] = [
+  { name: 'EWI USB', breathCC: 'CC2', monitorSynth: true },
+  { name: 'EWI 5000', breathCC: 'CC2', monitorSynth: false },
+  { name: 'EWI Solo', breathCC: 'CC2', monitorSynth: false },
+  { name: 'Roland Aerophone AE-20', breathCC: 'CC2', monitorSynth: false },
+  { name: 'Roland Aerophone AE-30', breathCC: 'CC2', monitorSynth: false },
+  { name: 'MIDI 键盘 (通用)', breathCC: 'Velocity', monitorSynth: true },
+]
+
+const PATCHES = [
+  'Alto Sax · Breath',
+  'Tenor Sax · Breath',
+  'Soprano Sax',
+  'Flute',
+  'Warm Lead',
+  'Synth Lead',
+  'Lyricon',
+]
+
+export default function Settings() {
+  const { s, set, setMidiConnectedName } = useSettings()
+  const loc = useLocation()
+  const [midiStatus, setMidiStatus] = useState<MidiAccessStatus | null>(null)
+  const [breathLevel, setBreathLevel] = useState(0)
+  const [profiles, setProfiles] = useState<DeviceProfileDTO[]>([])
+  const [profileName, setProfileName] = useState('')
+  const [savingProfile, setSavingProfile] = useState(false)
+
+  const ctxRef = useRef<AudioContext | null>(null)
+  const midiRef = useRef<MidiInputManager | null>(null)
+  const synthRef = useRef<MonitorSynth | null>(null)
+
+  const activePreset = presetById(s.instrumentPreset)
+
+  useEffect(() => {
+    if (loc.hash === '#lan-https') {
+      document.getElementById('lan-https')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }
+  }, [loc.hash])
+
+  const ensureAudioCtx = () => {
+    if (!ctxRef.current) ctxRef.current = new AudioContext()
+    if (ctxRef.current.state === 'suspended') ctxRef.current.resume().catch(() => {})
+    return ctxRef.current
+  }
+
+  useEffect(() => {
+    const midi = new MidiInputManager(() => ensureAudioCtx())
+    const synth = new MonitorSynth(() => ensureAudioCtx())
+    midiRef.current = midi
+    synthRef.current = synth
+
+    const unsubStatus = midi.subscribeStatus((st) => {
+      setMidiStatus(st)
+      setMidiConnectedName(st.devices[0]?.name ?? null)
+    })
+    const unsubEv = midi.onEvent((ev) => {
+      if (ev.type === 'breath') setBreathLevel(ev.value)
+    })
+    const unsubMon = synth.connectMidiInput(midi)
+
+    midi.requestAccess().catch(() => {})
+
+    return () => {
+      unsubStatus()
+      unsubEv()
+      unsubMon()
+      synth.dispose()
+      midi.dispose()
+      ctxRef.current?.close().catch(() => {})
+      ctxRef.current = null
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    const devs = midiRef.current?.getStatus().devices ?? []
+    const matched = s.device ? devs.find((d) => d.id === s.device || d.name === s.device) : null
+    midiRef.current?.setConfig({
+      deviceId: matched ? matched.id : s.device || 'all',
+      breathCC: (s.breathCC as BreathCCMode) || 'CC2',
+      inputTranspose: 0,
+      softTransposeSemis: 0,
+      latencyMs: s.latencyMs,
+      monophonicLegato: true,
+    })
+  }, [s.device, s.breathCC, s.latencyMs])
+
+  useEffect(() => {
+    synthRef.current?.setEnabled(s.monitorSynth)
+    synthRef.current?.setPatch(s.monitorPatch)
+    synthRef.current?.setVolume(0.7)
+  }, [s.monitorSynth, s.monitorPatch])
+
+  useEffect(() => {
+    api
+      .listDevices()
+      .then((res) => {
+        const list = Array.isArray(res) ? res : res.devices ?? []
+        setProfiles(list)
+      })
+      .catch(() => {})
+  }, [])
+
+  const applyDevicePreset = (name: string) => {
+    const p = DEVICE_PRESETS.find((x) => x.name === name)
+    if (!p) return
+    set({
+      breathCC: p.breathCC,
+      monitorSynth: p.monitorSynth,
+    })
+  }
+
+  const testMonitor = () => {
+    ensureAudioCtx()
+    synthRef.current?.setEnabled(true)
+    synthRef.current?.setPatch(s.monitorPatch)
+    synthRef.current?.testNote(69, 450)
+  }
+
+  const saveDeviceProfile = async () => {
+    const name = profileName.trim() || s.device || '自定义电吹管'
+    setSavingProfile(true)
+    try {
+      const created = await api.createDevice({
+        name,
+        midiDeviceName: s.device || '',
+        breathCC: s.breathCC,
+        inputTranspose: 0,
+        latencyMs: s.latencyMs,
+        monitorSynth: s.monitorSynth,
+        monitorPatch: s.monitorPatch,
+      })
+      setProfiles((prev) => [...prev, created])
+      setProfileName('')
+    } catch {
+      // ignore
+    } finally {
+      setSavingProfile(false)
+    }
+  }
+
+  const deleteDeviceProfile = async (id: string | number) => {
+    try {
+      await api.deleteDevice(id)
+      setProfiles((prev) => prev.filter((p) => p.id !== id))
+    } catch {
+      // ignore
+    }
+  }
+
+  const devices = midiStatus?.devices ?? []
+  const connected = devices.length > 0
+  const isSecure = midiStatus?.isSecureContext ?? (typeof window !== 'undefined' ? window.isSecureContext : true)
+  const insecureBlocked = Boolean(midiStatus?.insecureContextBlocked || !isSecure)
+
+  return (
+    <div className="page fade-in" style={{ maxWidth: 1060 }}>
+      <div className="page-head">
+        <div>
+          <div className="eyebrow">记谱、硬件与偏好</div>
+          <h1 className="page-title">设置</h1>
+          <div className="page-sub">选定常用记谱调性后全库统一记谱，切歌永不自动切换；支持按曲微调 ±8va 与电吹管 MIDI 接入。</div>
+        </div>
+      </div>
+
+      {/* 1. Notation Key Presets (4-Card Symmetrical Grid) */}
+      <Section
+        icon={Wind}
+        title="记谱调性"
+        desc="选择你的乐谱记谱调性，所有乐谱统一按此显示；硬件移调由电吹管自身完成，软件不再干预输入音高。"
+      >
+        <div className="inst-preset-grid">
+          {INSTRUMENT_PRESETS.map((p) => {
+            const active = activePreset.id === p.id
+            return (
+              <button
+                key={p.id}
+                className={`inst-preset-card ${active ? 'on' : ''}`}
+                onClick={() =>
+                  set({
+                    instrumentPreset: p.id,
+                    instrument: p.id,
+                    instrumentMode: 'manual',
+                  })
+                }
+              >
+                <div className="row" style={{ justifyContent: 'space-between', width: '100%' }}>
+                  <span className="display" style={{ fontSize: 19 }}>{p.badge}</span>
+                  {p.id === 'concert' && <span className="tag accent" style={{ fontSize: 10 }}>推荐</span>}
+                </div>
+                <div style={{ fontWeight: 600, fontSize: 13 }}>{p.name}</div>
+                <div className="faint" style={{ fontSize: 11.5, lineHeight: 1.45 }}>{p.description}</div>
+              </button>
+            )
+          })}
+        </div>
+
+        <Row
+          label="AI 器乐八度宽容判分"
+          hint="开启后，对 ±12 半音同音名按柔和命中计分，化解 AI 转谱在器乐段偶发的八度跳变"
+        >
+          <Switch on={s.allowOctaveError} onChange={(v) => set({ allowOctaveError: v })} />
+          <span className="faint" style={{ fontSize: 12 }}>{s.allowOctaveError ? '推荐开启' : '严格八度匹配'}</span>
+        </Row>
+
+        <Row label="默认乐谱视图" hint="多行谱架适合完整看谱与自然翻页；单行带适合卡点跟奏">
+          <div className="seg">
+            <button
+              className={s.defaultScoreView === 'page' ? 'on' : ''}
+              onClick={() => {
+                set({ defaultScoreView: 'page' })
+                localStorage.setItem('legato.scoreView', 'page')
+              }}
+            >
+              多行谱架（默认）
+            </button>
+            <button
+              className={s.defaultScoreView === 'line' ? 'on' : ''}
+              onClick={() => {
+                set({ defaultScoreView: 'line' })
+                localStorage.setItem('legato.scoreView', 'line')
+              }}
+            >
+              单行横向带
+            </button>
+          </div>
+        </Row>
+      </Section>
+
+      {/* 2. Web MIDI & Breath Controller */}
+      <Section
+        icon={Keyboard}
+        title="MIDI 输入与监听"
+        desc="自动识别 USB / 蓝牙电吹管与 MIDI 键盘，直接读取设备发出的实际 MIDI 音高。纯声学乐手无需配置，可直接听谱吹奏。"
+      >
+        {insecureBlocked && (
+          <div className="lan-warn-banner">
+            <TriangleAlert size={16} style={{ color: 'var(--warn)', flexShrink: 0 }} />
+            <div style={{ flex: 1 }}>
+              <div style={{ fontWeight: 600, fontSize: 13 }}>
+                {midiStatus?.error || '局域网 HTTP 受限：浏览器仅在 localhost 或 HTTPS 下开放 Web MIDI'}
+              </div>
+              <div className="faint" style={{ fontSize: 12, marginTop: 2 }}>
+                你仍可正常听谱与使用键盘测试输入；若需连接电吹管或对原曲实时变调，请查看下方「局域网 HTTPS 启用指引」。
+              </div>
+            </div>
+          </div>
+        )}
+
+        <Row label="已连接 MIDI 输入">
+          <select
+            className="select"
+            value={s.device || 'all'}
+            onChange={(e) => set({ device: e.target.value === 'all' ? '' : e.target.value })}
+          >
+            <option value="all">全部 MIDI 设备 ({devices.length})</option>
+            {devices.map((d) => (
+              <option key={d.id} value={d.name}>{d.name}</option>
+            ))}
+          </select>
+          <button className="btn sm ghost" onClick={() => midiRef.current?.requestAccess()}>
+            <RefreshCw size={13} />刷新设备
+          </button>
+          <span className="row" style={{ gap: 6, fontSize: 12, color: connected ? 'var(--good)' : insecureBlocked ? 'var(--warn)' : 'var(--text-3)' }}>
+            <span className="dot" />
+            {insecureBlocked
+              ? '局域网 HTTP 受限（需 HTTPS / localhost）'
+              : midiStatus?.state === 'unsupported'
+                ? '当前浏览器不支持 Web MIDI（请使用 Chrome / Edge）'
+                : midiStatus?.state === 'denied'
+                  ? 'MIDI 权限被拒绝'
+                  : connected
+                    ? `已连接 ${devices.length} 台设备`
+                    : '未检测到 MIDI 设备（可在乐谱页混音浮层开键盘测试）'}
+          </span>
+        </Row>
+
+        <Row label="设备型号快填">
+          <div className="chips-wrap">
+            {DEVICE_PRESETS.map((p) => (
+              <button key={p.name} className="chip" onClick={() => applyDevicePreset(p.name)}>{p.name}</button>
+            ))}
+          </div>
+        </Row>
+
+        <Row label="呼吸 / 力度通道" hint="吹一口气确认右侧呼吸条是否实时响应">
+          <div className="seg">
+            {['CC2', 'CC7', 'CC11', 'Aftertouch', 'Velocity'].map((c) => (
+              <button key={c} className={s.breathCC === c ? 'on' : ''} onClick={() => set({ breathCC: c })}>{c}</button>
+            ))}
+          </div>
+          <div style={{ width: 120 }} className="breath" title={`当前呼吸值 ${Math.round(breathLevel * 100)}%`}>
+            <div className="breath-bar" style={{ marginBottom: 0 }}>
+              <i style={{ width: `${Math.round(breathLevel * 100)}%` }} />
+            </div>
+          </div>
+          <span className="num faint" style={{ fontSize: 11.5 }}>{Math.round(breathLevel * 100)}%</span>
+        </Row>
+
+        <Row label="内置监听音色" hint="纯控制器（如 EWI USB）自身不发声时开启">
+          <Switch on={s.monitorSynth} onChange={(v) => set({ monitorSynth: v })} />
+          {s.monitorSynth && (
+            <>
+              <select className="select" value={s.monitorPatch} onChange={(e) => set({ monitorPatch: e.target.value })}>
+                {PATCHES.map((p) => <option key={p} value={p}>{p}</option>)}
+              </select>
+              <button className="btn sm" onClick={testMonitor}>
+                <Volume2 size={13} />试听
+              </button>
+            </>
+          )}
+        </Row>
+
+        <Row label="保存设备配置" hint="保存常用电吹管/键盘参数随时一键切换">
+          <input
+            className="select"
+            style={{ minWidth: 170 }}
+            placeholder="配置名称，如 EWI USB"
+            value={profileName}
+            onChange={(e) => setProfileName(e.target.value)}
+          />
+          <button className="btn sm" onClick={saveDeviceProfile} disabled={savingProfile}>
+            <Save size={13} />保存
+          </button>
+        </Row>
+
+        {profiles.length > 0 && (
+          <Row label="已保存的配置">
+            <div className="chips-wrap">
+              {profiles.map((p) => (
+                <span key={p.id} className="chip" style={{ gap: 8 }}>
+                  <span
+                    onClick={() =>
+                      set({
+                        device: p.midiDeviceName || '',
+                        breathCC: p.breathCC,
+                        latencyMs: p.latencyMs,
+                        monitorSynth: p.monitorSynth,
+                        monitorPatch: p.monitorPatch,
+                      })
+                    }
+                  >
+                    {p.name} ({p.breathCC} · {p.latencyMs}ms)
+                  </span>
+                  <Trash2
+                    size={12}
+                    style={{ opacity: 0.65 }}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      deleteDeviceProfile(p.id)
+                    }}
+                  />
+                </span>
+              ))}
+            </div>
+          </Row>
+        )}
+      </Section>
+
+      {/* 3. Latency Calibration & Judging */}
+      <Section
+        icon={Gauge}
+        title="延迟校准与判定"
+        desc="支持带预热节拍的引导式校准与实时节拍器验证，精确抵消耳机/声卡与 MIDI 输入延迟。"
+      >
+        <Row label="当前音频延迟补偿" hint="建议使用专属校准页跟随预热节拍测算，并开节拍器实时验证">
+          <span className="display num" style={{ fontSize: 24 }}>
+            {s.latencyMs}<span className="faint" style={{ fontSize: 12.5, marginLeft: 4 }}>ms</span>
+          </span>
+          <Link to="/calibration" className="btn sm primary">
+            <Gauge size={13} />前往音频延迟校准页<ArrowRight size={13} />
+          </Link>
+        </Row>
+        <Row label="手动快速微调">
+          <div className="stepper">
+            <button onClick={() => set({ latencyMs: Math.max(0, s.latencyMs - 5) })}>−</button>
+            <span className="num">{s.latencyMs}</span>
+            <button onClick={() => set({ latencyMs: Math.min(400, s.latencyMs + 5) })}>+</button>
+          </div>
+        </Row>
+        <Row label="节奏判定严格度">
+          <div className="seg">
+            {([['relaxed', '宽松 ±150ms'], ['standard', '标准 ±100ms'], ['strict', '严格 ±50ms']] as const).map(([k, l]) => (
+              <button key={k} className={s.strictness === k ? 'on' : ''} onClick={() => set({ strictness: k })}>{l}</button>
+            ))}
+          </div>
+        </Row>
+      </Section>
+
+      {/* 4. LAN HTTPS Guide */}
+      <section id="lan-https" className="set-sec card">
+        <div className="set-head">
+          <span className="set-icon"><ShieldCheck size={16} /></span>
+          <div>
+            <h2 className="section-title" style={{ fontSize: 20 }}>局域网 HTTPS 安全上下文指引</h2>
+            <p className="faint" style={{ margin: '4px 0 0', fontSize: 12.5, maxWidth: 680 }}>
+              浏览器安全策略规定：仅在 <code>http://localhost</code> 或 <code>https://</code> 下才开放 <b>Web MIDI</b> 与 <b>AudioWorklet（原曲无损实时变调）</b>。
+            </p>
+          </div>
+        </div>
+        <div className="lan-https-grid">
+          <div className="lan-card">
+            <div className="row" style={{ gap: 6, fontWeight: 600, fontSize: 13 }}>
+              <Sparkles size={13} style={{ color: 'var(--accent)' }} />方案 A · Chrome 局域网白名单（10 秒生效）
+            </div>
+            <p className="faint" style={{ fontSize: 12, margin: '6px 0 0', lineHeight: 1.6 }}>
+              在地址栏打开 <code>chrome://flags/#unsafely-treat-insecure-origin-as-secure</code>，填入本机局域网地址（例如 <code>http://&lt;YOUR_LAN_IP&gt;:5288</code>），改为 Enabled 并重启浏览器即可解锁原曲变调与 Web MIDI。
+            </p>
+          </div>
+          <div className="lan-card">
+            <div className="row" style={{ gap: 6, fontWeight: 600, fontSize: 13 }}>
+              <ShieldCheck size={13} style={{ color: 'var(--good)' }} />方案 B · mkcert 本地证书（推荐 iPad 谱架）
+            </div>
+            <p className="faint" style={{ fontSize: 12, margin: '6px 0 0', lineHeight: 1.6 }}>
+              用 <code>mkcert &lt;YOUR_LAN_IP&gt; localhost</code> 生成受信任局域网证书，在 Vite / Caddy 反向代理启用 HTTPS，iPad 安装一次根证书后即可获得完整无损变调与低延迟体验。
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* 5. Library Paths & Appearance */}
+      <Section icon={HardDrive} title="曲库路径与转谱" desc="原音频文件只读引用，不复制；转谱与分轨产物保存在本地数据目录。">
+        <Row label="服务端音乐目录">
+          <code className="path">{s.wslPath || './music'}</code>
+          <span className="faint row" style={{ gap: 4, fontSize: 12 }}><FolderOpen size={13} />只读引用</span>
+        </Row>
+        {s.libraryPath && (
+          <Row label="客户端路径映射"><code className="path">{s.libraryPath}</code></Row>
+        )}
+        <Row label="产物数据目录"><code className="path">{s.dataDir || './data'}</code></Row>
+        <Row label="新歌自动转谱">
+          <Switch on={s.autoTranscribe ?? true} onChange={(v) => set({ autoTranscribe: v })} />
+          <span className="faint" style={{ fontSize: 12 }}>扫描新歌后空闲排队</span>
+        </Row>
+        <Row label="分轨存储格式">
+          <div className="seg">
+            <button className={(s.stemFormat ?? 'flac') === 'flac' ? 'on' : ''} onClick={() => set({ stemFormat: 'flac' })}>FLAC</button>
+            <button className={s.stemFormat === 'opus' ? 'on' : ''} onClick={() => set({ stemFormat: 'opus' })}>Opus 192k</button>
+          </div>
+        </Row>
+      </Section>
+
+      <Section icon={Palette} title="外观主题">
+        <Row label="界面配色" hint="深色护眼墨韵 / 浅色暖纸印刷质感">
+          <div className="seg">
+            <button className={s.theme === 'dark' ? 'on' : ''} onClick={() => set({ theme: 'dark' })}>深夜墨色</button>
+            <button className={s.theme === 'light' ? 'on' : ''} onClick={() => set({ theme: 'light' })}>暖纸浅色</button>
+          </div>
+        </Row>
+      </Section>
+    </div>
+  )
+}
+
+function Section({
+  icon: Icon,
+  title,
+  desc,
+  children,
+}: {
+  icon: React.ComponentType<{ size?: number }>
+  title: string
+  desc?: string
+  children: React.ReactNode
+}) {
+  return (
+    <section className="set-sec card">
+      <div className="set-head">
+        <span className="set-icon"><Icon size={16} /></span>
+        <div>
+          <h2 className="section-title" style={{ fontSize: 20 }}>{title}</h2>
+          {desc && <p className="faint" style={{ margin: '4px 0 0', fontSize: 12.5, maxWidth: 640 }}>{desc}</p>}
+        </div>
+      </div>
+      <div className="set-body">{children}</div>
+    </section>
+  )
+}
+
+function Row({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <div className="set-row">
+      <div>
+        <div style={{ fontSize: 13, fontWeight: 500 }}>{label}</div>
+        {hint && <div className="faint" style={{ fontSize: 11.5, marginTop: 2, lineHeight: 1.45 }}>{hint}</div>}
+      </div>
+      <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>{children}</div>
+    </div>
+  )
+}
+
+function Switch({ on, onChange }: { on: boolean; onChange: (v: boolean) => void }) {
+  return <button className={`switch ${on ? 'on' : ''}`} onClick={() => onChange(!on)}><i /></button>
+}
