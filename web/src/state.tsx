@@ -197,7 +197,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
                 total: healthRes.songsTotal,
                 scoreReady: healthRes.scoreReady,
                 fullReady: healthRes.fullReady,
-                ready: healthRes.scoreReady + healthRes.fullReady,
+                ready: healthRes.fullReady,
               }
             : prev.counts)
         return {

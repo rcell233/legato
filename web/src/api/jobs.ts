@@ -97,7 +97,7 @@ class JobsBus {
   ) {
     const bySong: JobsState['bySong'] = {}
     for (const j of jobs) {
-      if (j.status === 'running' || j.status === 'queued' || j.status === 'failed') {
+      if (j.status === 'running' || j.status === 'queued' || (j.status === 'failed' && j.latest)) {
         const cur = bySong[j.songId]
         if (!cur || j.status === 'running') {
           bySong[j.songId] = {
@@ -147,7 +147,10 @@ class JobsBus {
       const label = ev.job?.label ?? ev.label ?? undefined
       const step = ev.job?.step ?? ev.step ?? undefined
       const stage = ev.job?.stage ?? ev.stage ?? 'score_fast'
-      const status = ev.job?.status ?? 'running'
+      const status = ev.job?.status ?? ev.status ?? 'running'
+      if (status === 'queued' || status === 'cancelling' || !this.state.running.some((j) => j.id === ev.jobId)) {
+        void this.pollOnce()
+      }
       const bySong = {
         ...this.state.bySong,
         [songId]: { stage, status, progress, label, step },
@@ -159,7 +162,7 @@ class JobsBus {
         ...this.state,
         jobs: nextJobs,
         running: nextJobs.filter((j) => j.status === 'running'),
-        queuedCount: nextJobs.filter((j) => j.status === 'queued').length,
+        queuedCount: this.state.queuedCount,
         bySong,
         lastEvent: ev,
       }
@@ -167,9 +170,9 @@ class JobsBus {
       this.emitEvent(ev)
       return
     }
-    if ((ev.type === 'job_done' || ev.type === 'job_error') && songId) {
+    if ((ev.type === 'job_done' || ev.type === 'job_error' || ev.type === 'job_cancelled') && songId) {
       const bySong = { ...this.state.bySong }
-      if (ev.type === 'job_done') {
+      if (ev.type !== 'job_error') {
         delete bySong[songId]
       } else {
         bySong[songId] = {

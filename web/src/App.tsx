@@ -9,6 +9,7 @@ const Report = lazy(() => import('./pages/Report'))
 const Settings = lazy(() => import('./pages/Settings'))
 const Calibration = lazy(() => import('./pages/Calibration'))
 const Repertoire = lazy(() => import('./pages/Repertoire'))
+const Tasks = lazy(() => import('./pages/Tasks'))
 
 function RouteFallback() {
   return (
@@ -52,6 +53,7 @@ export default function App() {
           <Routes>
             <Route path="/" element={<Navigate to="/library" replace />} />
             <Route path="/library" element={<Library />} />
+            <Route path="/tasks" element={<Tasks />} />
             <Route path="/library/segments" element={<Segments />} />
             <Route path="/repertoire" element={<Repertoire />} />
             <Route path="/repertoire/history" element={<Report />} />

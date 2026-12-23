@@ -229,24 +229,6 @@ code { font-family: ui-monospace, 'Cascadia Code', monospace; font-size: 0.9em; 
 .side-continue-text { display: grid; min-width: 0; gap: 1px; }
 .side-continue-title { font-size: 13px; font-weight: 500; color: var(--text); }
 .side-continue-meta { font-size: 11px; }
-.side-queue {
-  display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 6px; margin: 0 -6px; box-sizing: content-box;
-  border: 0; border-radius: 7px; background: transparent; font-size: 11.5px; color: var(--text-2); cursor: pointer; text-align: left;
-}
-.side-queue svg:first-child { color: var(--accent); flex-shrink: 0; }
-.side-queue:hover { background: var(--surface-3); color: var(--text); }
-.side-queue-chev { margin-left: auto; color: var(--text-3); }
-
-/* 转谱队列抽屉 */
-.qd-sec { display: grid; gap: 8px; }
-.qd-title { font-size: 12px; font-weight: 600; color: var(--text-2); }
-.qd-running { display: grid; gap: 3px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--line); }
-.qd-row { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12.5px; }
-.qd-name { flex: 1; min-width: 0; }
-.qd-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-.qd-list .qd-row { padding: 5px 4px; border-bottom: 1px solid var(--line); }
-.qd-list .qd-row:last-child { border-bottom: 0; }
-.qd-idx { width: 22px; text-align: right; font-size: 11px; }
 
 /* ============ 主题化下拉（Select 组件） ============ */
 .dd-trigger {

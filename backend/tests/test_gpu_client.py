@@ -22,6 +22,7 @@ from fastapi.testclient import TestClient
 from backend import config, db
 from backend.gpu_client import (
     GpuBundleVerificationError,
+    GpuUnavailableError,
     RemoteGpuClient,
     build_idempotency_key,
     compute_file_sha256,
@@ -441,7 +442,7 @@ class JobSchedulerRemoteAndOfflineTests(unittest.TestCase):
                 """,
                 (
                     song_id,
-                    self.audio_file.name,
+                    song_id + ".mp3",
                     str(self.audio_file),
                     self.audio_file.name,
                     self.audio_file.stat().st_size,
@@ -458,6 +459,80 @@ class JobSchedulerRemoteAndOfflineTests(unittest.TestCase):
                 (song_id, job_status, remote_job_id, now, now if job_status == "running" else None),
             )
             return int(cur.lastrowid)
+
+    def test_task_actions_filter_pagination_and_explicit_retry(self) -> None:
+        from backend.app import app
+        from backend.library import normalize_and_enqueue_incomplete_songs
+
+        first = self._insert_song_and_job("first")
+        second = self._insert_song_and_job("second")
+        with TestClient(app) as client:
+            self.assertEqual(client.post(f"/api/jobs/{second}/prioritize").status_code, 200)
+            first_page = client.get("/api/jobs?limit=1&status=active").json()
+            self.assertEqual(first_page["jobs"][0]["id"], second)
+            self.assertEqual(first_page["total"], 2)
+            self.assertEqual(client.get("/api/jobs?limit=1&offset=1").json()["jobs"][0]["id"], first)
+            self.assertEqual(client.post(f"/api/jobs/{second}/cancel").json()["status"], "cancelled")
+            self.assertEqual(client.post(f"/api/jobs/{second}/prioritize").status_code, 409)
+            normalize_and_enqueue_incomplete_songs(self.db_path, requeue_failed=True)
+            page = client.get("/api/jobs?status=cancelled").json()
+            self.assertEqual(page["counts"]["active"], 1)
+            self.assertTrue(page["jobs"][0]["latest"])
+            self.assertEqual(page["jobs"][0]["duration"], 24)
+            self.assertEqual(client.get("/api/songs?status=ready").json()["songs"], [])
+            self.assertEqual(client.post(f"/api/jobs/{second}/retry").json()["status"], "queued")
+            self.assertEqual(client.post(f"/api/jobs/{second}/retry").status_code, 409)
+            self.assertEqual(client.post("/api/jobs/9999999/cancel").status_code, 404)
+            self.assertEqual(client.get("/api/jobs").json()["queuedCount"], 2)
+
+    def test_cancel_during_submit_preserves_remote_id_and_runs_next(self) -> None:
+        first = self._insert_song_and_job("upload")
+        second = self._insert_song_and_job("next")
+        gpu = Mock()
+        gpu.check_health.return_value = {"ok": True}
+        sched = JobScheduler(JobBroadcaster(), data_dir=self.data_dir, gpu_client=gpu)
+        def submit(**kwargs):
+            if kwargs["song_id"] == "upload":
+                self.assertEqual(sched.cancel_job(first)["status"], "cancelling")
+                return {"jobId": "remote-upload"}
+            sched._stop.set()
+            return {"jobId": "remote-next"}
+        gpu.submit_job.side_effect = submit
+        with patch.object(sched, "_resolve_upload_audio", return_value=self.audio_file):
+            sched._run_loop()
+        gpu.delete_job.assert_called_once_with("remote-upload")
+        gpu.get_job.assert_not_called()
+        view = sched.list_jobs()
+        self.assertEqual(view["running"][0]["id"], second)
+        self.assertEqual(view["counts"]["cancelled"], 1)
+
+    def test_cancel_survives_offline_restart_and_late_progress(self) -> None:
+        jid = self._insert_song_and_job("remote", job_status="running", remote_job_id="remote-id")
+        gpu = Mock()
+        sched = JobScheduler(JobBroadcaster(), data_dir=self.data_dir, gpu_client=gpu)
+        self.assertEqual(sched.cancel_job(jid)["status"], "cancelling")
+        self.assertFalse(sched._update_job_progress(jid, "remote", "full_pipeline", 53, "mert", "late"))
+        sched._requeue_job_without_failure(jid, "remote")
+        sched._fail_job(jid, "remote", "full_pipeline", "late")
+        after = JobScheduler(JobBroadcaster(), data_dir=self.data_dir, gpu_client=gpu, health_backoff=(0.01,))
+        after._reconcile_running_jobs_on_startup()
+        gpu.delete_job.side_effect = [GpuUnavailableError("temporary"), False]
+        with patch.object(after, "_next_queued_job", side_effect=lambda: after._stop.set()):
+            after._run_loop()
+        self.assertEqual(gpu.delete_job.call_count, 2)
+        gpu.submit_job.assert_not_called()
+        self.assertEqual(after.list_jobs()["jobs"][0]["status"], "cancelled")
+
+    def test_cannot_cancel_while_installing_or_after_completion(self) -> None:
+        jid = self._insert_song_and_job("saving", job_status="running", remote_job_id="remote-id")
+        sched = JobScheduler(JobBroadcaster(), data_dir=self.data_dir, gpu_client=Mock())
+        self.assertTrue(sched._update_job_progress(jid, "saving", "full_pipeline", 97, "postprocess", "saving"))
+        with self.assertRaises(ValueError):
+            sched.cancel_job(jid)
+        with db.connect(self.db_path) as conn:
+            conn.execute("UPDATE job SET status='done', step='done' WHERE id=?", (jid,))
+        with self.assertRaises(ValueError):
+            sched.cancel_job(jid)
 
     def test_db_migration_idempotently_adds_remote_job_id(self) -> None:
         legacy_db = self.tmp_root / "legacy.sqlite"

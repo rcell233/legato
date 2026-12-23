@@ -1,7 +1,7 @@
 /** Shared DTO types matching backend REST + WebSocket API (see board #7). */
 
-export type SongStatus = 'ready' | 'processing' | 'queued' | 'failed'
-export type RawSongStatus = 'queued' | 'processing' | 'score_ready' | 'full_ready' | 'failed'
+export type SongStatus = 'ready' | 'processing' | 'queued' | 'failed' | 'cancelled'
+export type RawSongStatus = 'queued' | 'processing' | 'score_ready' | 'full_ready' | 'failed' | 'cancelled'
 export type MelodySource = 'vocal' | 'inst' | 'mixed'
 export type Stage = 'intro' | 'sectional' | 'through' | 'tempo' | 'full' | 'mastered'
 
@@ -631,8 +631,17 @@ export interface JobDTO {
   id: number
   songId: string
   songTitle?: string
+  title?: string
+  artist?: string
+  hue?: number
+  hasCover?: boolean
+  duration?: number
+  playable?: boolean
+  latest?: boolean
+  startedAt?: number | null
+  finishedAt?: number | null
   stage: 'score_fast' | 'full_stems' | string
-  status: 'queued' | 'running' | 'done' | 'failed'
+  status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
   priority: number
   progress: number
   step?: string | null
@@ -645,6 +654,9 @@ export interface JobDTO {
 export type GpuMode = 'remote' | 'local' | 'disabled'
 
 export interface JobsResponse {
+  counts?: Record<string, number>
+  total?: number
+  runningCount?: number
   jobs: JobDTO[]
   running: JobDTO[]
   queuedCount: number
@@ -681,7 +693,9 @@ export interface DeviceProfileDTO {
 }
 
 export interface WsJobEvent {
-  type: 'snapshot' | 'job_update' | 'job_done' | 'job_error' | 'scan_complete'
+  type: 'snapshot' | 'job_update' | 'job_done' | 'job_error' | 'job_cancelled' | 'scan_complete'
+  jobId?: number
+  status?: string
   job?: JobDTO
   jobs?: JobDTO[]
   running?: JobDTO[]

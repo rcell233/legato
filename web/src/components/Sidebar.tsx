@@ -1,19 +1,17 @@
-import { useCallback, useState } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { BookMarked, ChevronRight, Gauge, Library, Loader2, Moon, Play, Settings2, Sun, Wind } from 'lucide-react'
+import { BookMarked, Gauge, Library, ListChecks, Moon, Play, Settings2, Sun, Wind } from 'lucide-react'
 import { useSettings } from '../state'
 import { useJobs } from '../api/jobs'
 import { Cover } from './ui'
-import QueueDrawer from './QueueDrawer'
 
 export default function Sidebar() {
-  const { s, set, summary } = useSettings()
+  const { s, set, summary, refreshSummary } = useSettings()
   const { pathname, search } = useLocation()
   const nav = useNavigate()
-  const jobs = useJobs()
+  const jobs = useJobs((event) => {
+    if (event.type === 'job_done') void refreshSummary()
+  })
   const queued = jobs.queuedCount + jobs.running.length
-  const [queueOpen, setQueueOpen] = useState(false)
-  const closeQueue = useCallback(() => setQueueOpen(false), [])
   const cont = summary.continueItem?.song ? summary.continueItem : null
 
   const openContinue = () => {
@@ -45,7 +43,7 @@ export default function Sidebar() {
         >
           <Library size={17} strokeWidth={1.7} />
           <span>曲库</span>
-          {summary.counts.total > 0 && <span className="badge num">{summary.counts.total}</span>}
+          <span className="badge num">{summary.counts.ready}</span>
         </NavLink>
 
         <NavLink
@@ -56,6 +54,11 @@ export default function Sidebar() {
           <BookMarked size={17} strokeWidth={1.7} />
           <span>练曲</span>
           {summary.repertoireCount > 0 && <span className="badge num">{summary.repertoireCount}</span>}
+        </NavLink>
+        <NavLink to="/tasks" className={`nav-item ${isRouteActive('/tasks') ? 'active' : ''}`}>
+          <ListChecks size={17} strokeWidth={1.7} />
+          <span>任务中心</span>
+          {queued > 0 && <span className="badge num">{queued}</span>}
         </NavLink>
       </nav>
 
@@ -111,16 +114,6 @@ export default function Sidebar() {
               {summary.midiConnectedName ? summary.midiConnectedName : '未连接 MIDI'}
             </span>
           </div>
-          {queued > 0 && (
-            <button type="button" className="side-queue" onClick={() => setQueueOpen(true)} title="查看后台转谱队列">
-              <Loader2 size={12} className={jobs.running.length > 0 ? 'spin' : ''} />
-              <span className="num">后台转谱 {queued}</span>
-              <span className="faint">
-                · {(jobs.gpuOnline ?? (jobs.workerAlive || summary.workerAlive)) ? '运行中' : '已排队'}
-              </span>
-              <ChevronRight size={12} className="side-queue-chev" />
-            </button>
-          )}
           <button
             className="btn ghost sm theme-toggle-btn"
             onClick={() => set({ theme: s.theme === 'dark' ? 'light' : 'dark' })}
@@ -130,7 +123,6 @@ export default function Sidebar() {
           </button>
         </div>
       </div>
-      <QueueDrawer open={queueOpen} jobs={jobs} onClose={closeQueue} />
     </aside>
   )
 }

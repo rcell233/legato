@@ -279,7 +279,8 @@ class JobScheduler:
                 """
                 UPDATE job
                 SET status = 'queued', stage = 'full_pipeline', progress = 0, step = '', label = ''
-                WHERE status = 'running' AND (remote_job_id IS NULL OR TRIM(remote_job_id) = '')
+                WHERE status = 'running' AND COALESCE(step,'') != 'cancelling'
+                  AND (remote_job_id IS NULL OR TRIM(remote_job_id) = '')
                 """
             )
             # Songs stuck in 'processing' whose jobs are no longer 'running' -> revert to queued (unless complete)
@@ -301,9 +302,8 @@ class JobScheduler:
                 FROM job j
                 JOIN song s ON s.id = j.song_id
                 WHERE j.status = 'running'
-                  AND j.remote_job_id IS NOT NULL
-                  AND TRIM(j.remote_job_id) != ''
-                ORDER BY j.started_at ASC, j.id ASC
+                  AND (j.step = 'cancelling' OR TRIM(j.remote_job_id) != '')
+                ORDER BY CASE WHEN j.step = 'cancelling' THEN 0 ELSE 1 END, j.started_at ASC, j.id ASC
                 LIMIT 1
                 """
             ).fetchone()
@@ -335,6 +335,17 @@ class JobScheduler:
             if client is None:
                 self._set_gpu_offline("GPU_API_URL not configured")
                 self._wait_backoff()
+                continue
+
+            # A persisted cancellation must be resolved before any retry or reattachment.
+            if job and job["step"] == "cancelling":
+                try:
+                    if job["remote_job_id"]:
+                        client.delete_job(job["remote_job_id"])
+                    self.cancel_job(job["id"], confirmed=True)
+                except GpuClientError as exc:
+                    logger.warning("Pending GPU cancellation for job %d: %s", job["id"], exc)
+                    self._wait_backoff()
                 continue
 
             if not self._gpu_online or (
@@ -377,16 +388,14 @@ class JobScheduler:
     ) -> None:
         now = int(time.time())
         with db.connect(config.db_path(self.data_dir)) as conn:
-            if clear_remote_id:
-                conn.execute(
-                    "UPDATE job SET status = 'queued', remote_job_id = NULL, progress = 0, step = 'waiting_gpu', label = ?, error = NULL WHERE id = ?",
-                    (label, job_id),
-                )
-            else:
-                conn.execute(
-                    "UPDATE job SET status = 'queued', progress = 0, step = 'waiting_gpu', label = ?, error = NULL WHERE id = ?",
-                    (label, job_id),
-                )
+            changed = conn.execute(
+                """UPDATE job SET status='queued', remote_job_id=CASE WHEN ? THEN NULL ELSE remote_job_id END,
+                   progress=0, step='waiting_gpu', label=?, error=NULL
+                   WHERE id=? AND status='running' AND COALESCE(step,'')!='cancelling'""",
+                (clear_remote_id, label, job_id),
+            )
+            if not changed.rowcount:
+                return
             conn.execute(
                 f"""
                 UPDATE song SET
@@ -422,19 +431,19 @@ class JobScheduler:
         label: str,
         *,
         remote_job_id: str | None = None,
-    ) -> None:
+    ) -> bool:
         now = int(time.time())
         with db.connect(config.db_path(self.data_dir)) as conn:
-            if remote_job_id is not None:
-                conn.execute(
-                    "UPDATE job SET remote_job_id = ?, progress = ?, step = ?, label = ? WHERE id = ?",
-                    (remote_job_id, progress, step, label, job_id),
-                )
-            else:
-                conn.execute(
-                    "UPDATE job SET progress = ?, step = ?, label = ? WHERE id = ?",
-                    (progress, step, label, job_id),
-                )
+            # A cancellation during upload still needs the ID returned by the server.
+            if remote_job_id and step == "queued_remote":
+                conn.execute("UPDATE job SET remote_job_id=? WHERE id=? AND status='running'", (remote_job_id, job_id))
+            changed = conn.execute(
+                """UPDATE job SET progress=?, step=?, label=? WHERE id=? AND status='running'
+                   AND COALESCE(step,'')!='cancelling'""",
+                (progress, step, label, job_id),
+            )
+            if not changed.rowcount:
+                return False
             conn.execute(
                 "UPDATE song SET stage = ?, progress = ?, updated_at = ? WHERE id = ?",
                 (label, progress, now, song_id),
@@ -452,6 +461,7 @@ class JobScheduler:
         if remote_job_id:
             msg["remoteJobId"] = remote_job_id
         self.broadcaster.broadcast(msg)
+        return True
 
     def _execute_remote_job(self, client: RemoteGpuClient, job: dict[str, Any]) -> None:
         job_id = int(job["id"])
@@ -469,10 +479,11 @@ class JobScheduler:
                 logger.info("Reattaching to remote GPU job %s for song %s (local job %d)", remote_job_id, song_id, job_id)
                 now = int(time.time())
                 with db.connect(config.db_path(self.data_dir)) as conn:
-                    conn.execute(
-                        "UPDATE job SET status = 'running', stage = 'full_pipeline', step = 'reattaching', label = '恢复连接远端 GPU 任务' WHERE id = ?",
+                    if not conn.execute(
+                        "UPDATE job SET status = 'running', stage = 'full_pipeline', step = 'reattaching', label = '恢复连接远端 GPU 任务' WHERE id = ? AND status IN ('queued','running') AND COALESCE(step,'')!='cancelling'",
                         (job_id,),
-                    )
+                    ).rowcount:
+                        return
                     conn.execute(
                         f"""
                         UPDATE song SET
@@ -492,10 +503,11 @@ class JobScheduler:
 
                 now = int(time.time())
                 with db.connect(config.db_path(self.data_dir)) as conn:
-                    conn.execute(
-                        "UPDATE job SET status = 'running', stage = 'full_pipeline', started_at = ?, progress = 2, step = 'hashing', label = '准备音频并检查远端缓存' WHERE id = ?",
+                    if not conn.execute(
+                        "UPDATE job SET status = 'running', stage = 'full_pipeline', started_at = ?, progress = 2, step = 'hashing', label = '准备音频并检查远端缓存' WHERE id = ? AND status='queued'",
                         (now, job_id),
-                    )
+                    ).rowcount:
+                        return
                     conn.execute(
                         f"""
                         UPDATE song SET
@@ -525,7 +537,8 @@ class JobScheduler:
                     audio_sha256 = compute_file_sha256(upload_path)
                     blob_cached = client.blob_exists(audio_sha256)
                     submit_label = "命中远端音频缓存，提交任务" if blob_cached else "上传音频至远端 GPU"
-                    self._update_job_progress(job_id, song_id, stage, 5, "uploading", submit_label)
+                    if not self._update_job_progress(job_id, song_id, stage, 5, "uploading", submit_label):
+                        return
                     submit_resp = client.submit_job(
                         song_id=song_id,
                         audio_path=upload_path,
@@ -599,6 +612,12 @@ class JobScheduler:
         last_sig: tuple[float, str, str] | None = None
 
         while not self._stop.is_set():
+            with db.connect(config.db_path(self.data_dir)) as conn:
+                if not conn.execute(
+                    "SELECT 1 FROM job WHERE id=? AND status='running' AND COALESCE(step,'')!='cancelling'",
+                    (job_id,),
+                ).fetchone():
+                    return
             elapsed_local = time.monotonic() - started_mono
             if elapsed_local > job_timeout:
                 logger.warning("Remote GPU job %s timed out after %.1fs", remote_job_id, elapsed_local)
@@ -672,7 +691,10 @@ class JobScheduler:
                 self._finalize_remote_job(client, job_id, song_id, stage, remote_job_id, status_data, sdir)
                 return
 
-            if r_status in ("failed", "cancelled"):
+            if r_status == "cancelled":
+                self.cancel_job(job_id, confirmed=True)
+                return
+            if r_status == "failed":
                 err = str(status_data.get("error") or f"Remote GPU job {r_status}")
                 try:
                     client.delete_job(remote_job_id)
@@ -693,7 +715,7 @@ class JobScheduler:
         status_data: dict[str, Any],
         sdir: Path,
     ) -> None:
-        self._update_job_progress(
+        if not self._update_job_progress(
             job_id,
             song_id,
             stage,
@@ -701,7 +723,8 @@ class JobScheduler:
             "downloading",
             "下载远端识别结果包",
             remote_job_id=remote_job_id,
-        )
+        ):
+            return
         tmp_zip = sdir / f".result_{remote_job_id}.zip"
         try:
             try:
@@ -726,6 +749,9 @@ class JobScheduler:
                 self._fail_job(job_id, song_id, stage, f"Result download/verification error: {exc}")
                 return
 
+            # Once local files are being replaced we must finish the import atomically.
+            if not self._update_job_progress(job_id, song_id, stage, 97.0, "postprocess", "正在写入识别结果"):
+                return
             try:
                 bundle_manifest = client.extract_result_bundle(tmp_zip, sdir)
             except GpuBundleVerificationError as exc:
@@ -794,10 +820,11 @@ class JobScheduler:
     def _fail_job(self, job_id: int, song_id: str, stage: str, error: str) -> None:
         now = int(time.time())
         with db.connect(config.db_path(self.data_dir)) as conn:
-            conn.execute(
-                "UPDATE job SET status = 'failed', error = ?, finished_at = ? WHERE id = ?",
+            if not conn.execute(
+                "UPDATE job SET status = 'failed', error = ?, finished_at = ? WHERE id = ? AND status IN ('queued','running') AND COALESCE(step,'')!='cancelling'",
                 (error, now, job_id),
-            )
+            ).rowcount:
+                return
             conn.execute(
                 f"""
                 UPDATE song SET
@@ -818,6 +845,71 @@ class JobScheduler:
                 "error": error,
             }
         )
+
+    def cancel_job(self, job_id: int, *, confirmed: bool = False) -> dict[str, Any]:
+        """Cancel local work immediately, or let the single worker cancel its remote call."""
+        now = int(time.time())
+        with db.connect(config.db_path(self.data_dir)) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            job = conn.execute("SELECT * FROM job WHERE id=?", (job_id,)).fetchone()
+            if not job:
+                raise KeyError(job_id)
+            sid = job["song_id"]
+            if job["status"] == "cancelled":
+                return {"jobId": job_id, "songId": sid, "status": "cancelled"}
+            if job["status"] not in ("queued", "running") or job["step"] == "postprocess":
+                raise ValueError("任务已结束或正在写入乐谱，无法取消")
+            pending = not confirmed and (job["remote_job_id"] or job["step"] in ("uploading", "cancelling"))
+            if pending:
+                label = "等待远端确认取消"
+                conn.execute("UPDATE job SET status='running', step='cancelling', label=? WHERE id=?", (label, job_id))
+                conn.execute("UPDATE song SET stage=? WHERE id=?", (label, sid))
+            else:
+                label = "已取消"
+                conn.execute(
+                    """UPDATE job SET status='cancelled', step='cancelled', label=?, error=NULL,
+                       finished_at=? WHERE id=?""", (label, now, job_id),
+                )
+                conn.execute(
+                    f"""UPDATE song SET status=CASE WHEN {COMPLETE_SONG_SQL} THEN 'full_ready' ELSE 'cancelled' END,
+                        stage=NULL, progress=CASE WHEN {COMPLETE_SONG_SQL} THEN 100 ELSE 0 END,
+                        error_msg=NULL, updated_at=? WHERE id=?""", (now, sid),
+                )
+        result = {"jobId": job_id, "songId": sid, "status": "cancelling" if pending else "cancelled"}
+        self.broadcaster.broadcast({"type": "job_update" if pending else "job_cancelled", **result,
+                                    "step": result["status"], "label": label, "progress": job["progress"]})
+        self._webhook_event.set()
+        self.notify()
+        return result
+
+    def manage_job(self, job_id: int, action: str) -> dict[str, Any]:
+        if action == "cancel":
+            return self.cancel_job(job_id)
+        with db.connect(config.db_path(self.data_dir)) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT song_id, status FROM job WHERE id=?", (job_id,)).fetchone()
+            if not row:
+                raise KeyError(job_id)
+            sid = row["song_id"]
+            if action == "prioritize" and row["status"] == "queued":
+                conn.execute(
+                    "UPDATE job SET priority=(SELECT MAX(priority)+1 FROM job WHERE status='queued') WHERE id=?",
+                    (job_id,),
+                )
+            elif action == "retry" and row["status"] in ("failed", "cancelled"):
+                if conn.execute("SELECT 1 FROM job WHERE song_id=? AND id>?", (sid, job_id)).fetchone():
+                    raise ValueError("这首曲子已有更新的任务，请刷新列表")
+                job_id = enqueue_job_if_needed(conn, sid)
+                conn.execute(
+                    f"""UPDATE song SET status='queued', progress=0, error_msg=NULL, stage=NULL
+                        WHERE id=? AND NOT {COMPLETE_SONG_SQL}""", (sid,),
+                )
+            else:
+                raise ValueError("任务状态已变更，请刷新列表")
+        result = {"jobId": job_id, "songId": sid, "status": "queued"}
+        self.broadcaster.broadcast({"type": "job_update", **result})
+        self.notify()
+        return result
 
     def prioritize_song(self, song_id: str, stage: str | None = None) -> dict[str, Any]:
         """Bump a song's unified full_pipeline job to top priority (creating a job if needed)."""
@@ -840,26 +932,42 @@ class JobScheduler:
         )
         return {"jobId": job_id, "songId": song_id, "stage": target_stage, "priority": new_prio}
 
-    def list_jobs(self, limit: int = 80) -> dict[str, Any]:
+    def list_jobs(self, limit: int = 80, offset: int = 0, status: str = "all") -> dict[str, Any]:
+        conditions = {
+            "all": "1", "active": "j.status IN ('queued','running')", "failed": "j.status='failed'",
+            "done": "j.status='done'", "cancelled": "j.status='cancelled'",
+        }
         with db.connect(config.db_path(self.data_dir)) as conn:
+            counts = {r["status"]: r["n"] for r in conn.execute("SELECT status, COUNT(*) n FROM job GROUP BY status")}
+            counts["all"] = sum(counts.values())
+            counts["active"] = counts.get("running", 0) + counts.get("queued", 0)
             rows = conn.execute(
-                """
-                SELECT j.*, s.title, s.artist, s.file_name, s.hue
+                f"""
+                SELECT j.*, s.title, s.artist, s.file_name, s.hue, s.duration, s.has_cover,
+                       (s.status='full_ready' AND s.has_score AND s.has_mix AND s.has_midi) AS playable,
+                       NOT EXISTS (SELECT 1 FROM job n WHERE n.song_id=j.song_id AND n.id>j.id) AS latest
                 FROM job j
                 JOIN song s ON s.id = j.song_id
-                ORDER BY CASE j.status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 WHEN 'failed' THEN 2 ELSE 3 END,
-                         j.priority DESC, j.created_at ASC
-                LIMIT ?
+                WHERE {conditions[status]}
+                ORDER BY CASE j.status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END,
+                         CASE WHEN j.status='queued' THEN j.priority END DESC,
+                         CASE WHEN j.status='queued' THEN j.created_at END,
+                         CASE WHEN j.status='queued' THEN j.id END,
+                         COALESCE(j.finished_at, j.created_at) DESC, j.id DESC
+                LIMIT ? OFFSET ?
                 """,
-                (limit,),
+                (limit, offset),
             ).fetchall()
-            queued_cnt = conn.execute("SELECT COUNT(*) AS c FROM job WHERE status = 'queued'").fetchone()["c"]
-            running_cnt = conn.execute("SELECT COUNT(*) AS c FROM job WHERE status = 'running'").fetchone()["c"]
         jobs = [
             {
                 "id": r["id"],
                 "songId": r["song_id"],
                 "title": r["title"],
+                "songTitle": r["title"],
+                "duration": r["duration"],
+                "hasCover": bool(r["has_cover"]),
+                "playable": bool(r["playable"]),
+                "latest": bool(r["latest"]),
                 "artist": r["artist"],
                 "file": Path(r["file_name"]).stem,
                 "hue": r["hue"],
@@ -880,8 +988,10 @@ class JobScheduler:
         return {
             "jobs": jobs,
             "running": [j for j in jobs if j["status"] == "running"],
-            "runningCount": running_cnt,
-            "queuedCount": queued_cnt,
+            "counts": counts,
+            "total": counts.get(status, 0),
+            "runningCount": counts.get("running", 0),
+            "queuedCount": counts.get("queued", 0),
             "workerAlive": self.worker_alive,
             "gpuMode": self.gpu_mode,
             "gpuOnline": self.gpu_online,

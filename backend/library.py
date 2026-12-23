@@ -225,7 +225,7 @@ def get_song_counts(conn) -> dict[str, int]:
             COALESCE(SUM(CASE WHEN has_score = 1 THEN 1 ELSE 0 END), 0) AS score_ready,
             COALESCE(SUM(CASE WHEN {COMPLETE_SONG_SQL} THEN 1 ELSE 0 END), 0) AS full_ready,
             COALESCE(SUM(CASE WHEN status = 'processing' THEN 1 ELSE 0 END), 0) AS processing,
-            COALESCE(SUM(CASE WHEN status != 'failed' AND status != 'processing' AND NOT {COMPLETE_SONG_SQL} THEN 1 ELSE 0 END), 0) AS queued,
+            COALESCE(SUM(CASE WHEN status NOT IN ('failed','cancelled','processing') AND NOT {COMPLETE_SONG_SQL} THEN 1 ELSE 0 END), 0) AS queued,
             COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0) AS failed
         FROM song
         """
@@ -268,6 +268,10 @@ def _enqueue_job_with_flag(
             conn.execute("UPDATE job SET priority = MAX(priority, ?) WHERE id = ?", (priority, row["id"]))
         return int(row["id"]), False
     now = int(time.time())
+    conn.execute(
+        "UPDATE song SET status='queued', stage=NULL, progress=0, error_msg=NULL WHERE id=? AND status='cancelled'",
+        (song_id,),
+    )
     cur = conn.execute(
         "INSERT INTO job (song_id, stage, status, priority, progress, created_at) VALUES (?, ?, 'queued', ?, 0, ?)",
         (song_id, norm_stage, priority, now),
@@ -314,7 +318,7 @@ def normalize_and_enqueue_incomplete_songs(
                 continue
             sid = str(r["id"])
             cur_status = str(r["status"] or "")
-            if cur_status == "failed" and not requeue_failed:
+            if cur_status == "cancelled" or (cur_status == "failed" and not requeue_failed):
                 continue
             prio = 50 if sid in config.KNOWN_DEMO_IDS.values() else (5 if r["in_repertoire"] else 0)
             if cur_status == "failed":

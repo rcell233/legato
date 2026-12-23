@@ -236,11 +236,11 @@ def list_songs(
     elif st == "pending":
         where_clauses.append(f"NOT {COMPLETE_SONG_SQL_ALIAS_S}")
     elif st in ("in_queue", "transcribing"):
-        where_clauses.append(f"(s.status != 'failed' AND NOT {COMPLETE_SONG_SQL_ALIAS_S})")
+        where_clauses.append(f"(s.status NOT IN ('failed', 'cancelled') AND NOT {COMPLETE_SONG_SQL_ALIAS_S})")
     elif st == "full_ready":
         where_clauses.append(COMPLETE_SONG_SQL_ALIAS_S)
     elif st == "queued":
-        where_clauses.append(f"(s.status NOT IN ('processing', 'failed') AND NOT {COMPLETE_SONG_SQL_ALIAS_S})")
+        where_clauses.append(f"(s.status NOT IN ('processing', 'failed', 'cancelled') AND NOT {COMPLETE_SONG_SQL_ALIAS_S})")
     elif st in ("score_ready", "processing", "failed"):
         where_clauses.append("s.status = ?")
         params.append(st)
@@ -401,6 +401,8 @@ async def upload_song(file: UploadFile = File(...), request: Request = None) -> 
         sched = getattr(request.app.state, "scheduler", None)
         if sched:
             sched.notify()
+            sched.broadcaster.broadcast({"type": "job_update", "status": "queued",
+                                         "jobId": res["jobId"], "songId": res["id"]})
     return res
 
 
@@ -610,7 +612,7 @@ def toggle_song_repertoire(
         )
 
         # Auto-enqueue/bump unified full_pipeline when starring any incomplete song
-        if body.inRepertoire and not is_song_complete(row_d):
+        if body.inRepertoire and not is_song_complete(row_d) and row_d["status"] != "cancelled":
             queued_job_id = enqueue_job_if_needed(conn, song_id, "full_pipeline", priority=5)
 
         updated_row = dict(conn.execute("SELECT * FROM song WHERE id = ?", (song_id,)).fetchone())

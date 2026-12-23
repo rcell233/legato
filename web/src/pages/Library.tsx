@@ -17,14 +17,12 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
-  Sparkles,
   Star,
   TriangleAlert,
   X,
-  Zap,
 } from 'lucide-react'
 import { api } from '../api/client'
-import { useJobs } from '../api/jobs'
+import { jobsBus, useJobs } from '../api/jobs'
 import type { RepertoireStatus, ScanLibraryResponse, SongCounts, SongDTO } from '../api/types'
 import { presetShortLabel, writtenKey } from '../data/library'
 import { Cover, DiffMeter, SourceTag } from '../components/ui'
@@ -34,35 +32,19 @@ import { preloadVerovioWorker } from '../lib/verovio'
 import { useSettings } from '../state'
 import '../styles/library.css'
 
+const isSongFullyReady = (x: SongDTO) =>
+  x.status === 'ready' && Boolean(x.hasScore) && Boolean(x.hasMix) && Boolean(x.hasMidi)
+
 let libraryIdlePreheated = false
 
 const PAGE_SIZE_OPTIONS = [30, 50, 100] as const
 type PageSize = (typeof PAGE_SIZE_OPTIONS)[number]
 const DEFAULT_PAGE_SIZE: PageSize = 50
 
-type StatusFilter =
-  | 'all'
-  | 'ready'
-  | 'in_queue'
-  | 'pending'
-  | 'processing'
-  | 'queued'
-  | 'failed'
-  | 'starred'
 type SourceFilter = 'all' | 'vocal' | 'inst'
 type SortMode = 'recent' | 'added' | 'title' | 'artist' | 'diff' | 'bpm'
 type ViewMode = 'list' | 'grid'
 
-const VALID_STATUSES = new Set<StatusFilter>([
-  'all',
-  'ready',
-  'in_queue',
-  'pending',
-  'processing',
-  'queued',
-  'failed',
-  'starred',
-])
 const VALID_SORTS = new Set<SortMode>(['recent', 'added', 'title', 'artist', 'diff', 'bpm'])
 
 const PREFS_STORAGE_KEY = 'legato:library:prefs'
@@ -88,7 +70,6 @@ interface PersistedLibraryState {
   page: number
   pageSize: PageSize
   q: string
-  status: StatusFilter
   source: SourceFilter
   genre: string
   maxDiff: number
@@ -114,12 +95,6 @@ function normalizePageSize(n: number): PageSize {
   return DEFAULT_PAGE_SIZE
 }
 
-function normalizeStatus(raw: unknown): StatusFilter {
-  return typeof raw === 'string' && VALID_STATUSES.has(raw as StatusFilter)
-    ? (raw as StatusFilter)
-    : 'all'
-}
-
 function normalizeSort(raw: unknown): SortMode {
   return typeof raw === 'string' && VALID_SORTS.has(raw as SortMode)
     ? (raw as SortMode)
@@ -141,7 +116,7 @@ function loadLocalPrefs(): { pageSize: PageSize; view: ViewMode } {
   }
 }
 
-const RECOGNIZED_QUERY_KEYS = ['page', 'pageSize', 'q', 'status', 'source', 'genre', 'diff', 'bpm', 'sort', 'view']
+const RECOGNIZED_QUERY_KEYS = ['page', 'pageSize', 'q', 'source', 'genre', 'diff', 'bpm', 'sort', 'view']
 
 function parseStateFromSearch(
   sp: URLSearchParams,
@@ -158,7 +133,6 @@ function parseStateFromSearch(
     page: Number.isFinite(rawPage) && rawPage >= 1 ? rawPage : 1,
     pageSize: normalizePageSize(rawSize),
     q: sp.get('q') || '',
-    status: normalizeStatus(sp.get('status')),
     source: rawSource === 'vocal' || rawSource === 'inst' ? rawSource : 'all',
     genre: sp.get('genre') || 'all',
     maxDiff: Number.isFinite(rawDiff) ? Math.min(10, Math.max(1, rawDiff)) : 10,
@@ -183,7 +157,6 @@ function readInitialState(search: string): PersistedLibraryState {
         page: typeof parsed.page === 'number' && parsed.page >= 1 ? Math.floor(parsed.page) : 1,
         pageSize: normalizePageSize(Number(parsed.pageSize ?? prefs.pageSize)),
         q: typeof parsed.q === 'string' ? parsed.q : '',
-        status: normalizeStatus(parsed.status),
         source: parsed.source === 'vocal' || parsed.source === 'inst' ? parsed.source : 'all',
         genre: typeof parsed.genre === 'string' && parsed.genre ? parsed.genre : 'all',
         maxDiff: typeof parsed.maxDiff === 'number' ? Math.min(10, Math.max(1, parsed.maxDiff)) : 10,
@@ -203,7 +176,6 @@ function buildSearchParams(st: PersistedLibraryState): URLSearchParams {
   if (st.page > 1) sp.set('page', String(st.page))
   if (st.pageSize !== DEFAULT_PAGE_SIZE) sp.set('pageSize', String(st.pageSize))
   if (st.q.trim()) sp.set('q', st.q.trim())
-  if (st.status !== 'all') sp.set('status', st.status)
   if (st.source !== 'all') sp.set('source', st.source)
   if (st.genre !== 'all') sp.set('genre', st.genre)
   if (st.maxDiff < 10) sp.set('diff', String(st.maxDiff))
@@ -265,7 +237,6 @@ export default function Library() {
   const [qInput, setQInput] = useState<string>(init.q)
   const [debouncedQ, setDebouncedQ] = useState<string>(init.q.trim())
   const [view, setView] = useState<ViewMode>(init.view)
-  const [status, setStatus] = useState<StatusFilter>(init.status)
   const [source, setSource] = useState<SourceFilter>(init.source)
   const [genre, setGenre] = useState<string>(init.genre)
   const [maxDiffInput, setMaxDiffInput] = useState<number>(init.maxDiff)
@@ -340,7 +311,6 @@ export default function Library() {
     setPageSize(next.pageSize)
     setQInput(next.q)
     setDebouncedQ(next.q.trim())
-    setStatus(next.status)
     setSource(next.source)
     setGenre(next.genre)
     setMaxDiffInput(next.maxDiff)
@@ -357,7 +327,6 @@ export default function Library() {
       page,
       pageSize,
       q: debouncedQ,
-      status,
       source,
       genre,
       maxDiff,
@@ -377,7 +346,7 @@ export default function Library() {
       pendingTargetSearchRef.current = nextSearch
       setSearchParams(sp, { replace: true })
     }
-  }, [page, pageSize, debouncedQ, status, source, genre, maxDiff, bpm, sort, view, setSearchParams])
+  }, [page, pageSize, debouncedQ, source, genre, maxDiff, bpm, sort, view, setSearchParams])
 
   const load = useCallback(
     async (silent = false) => {
@@ -404,7 +373,7 @@ export default function Library() {
             page,
             pageSize,
             q: debouncedQ || undefined,
-            status: status !== 'all' ? status : undefined,
+            status: 'ready',
             source: source !== 'all' ? source : undefined,
             trackFilter: source !== 'all' ? source : undefined,
             genre: genre !== 'all' ? genre : undefined,
@@ -419,7 +388,7 @@ export default function Library() {
         if (reqId !== reqSeqRef.current) return
 
         const rawSongs = res.songs ?? []
-        setSongs(rawSongs)
+        setSongs(rawSongs.filter(isSongFullyReady))
         if (res.genres && res.genres.length > 0) {
           setGenres(res.genres)
         } else if (!hasLoadedOnceRef.current) {
@@ -482,7 +451,7 @@ export default function Library() {
         }
       }
     },
-    [page, pageSize, debouncedQ, status, source, genre, maxDiff, bpm, s.allowTranspose, sort],
+    [page, pageSize, debouncedQ, source, genre, maxDiff, bpm, s.allowTranspose, sort],
   )
 
   useEffect(() => {
@@ -529,7 +498,7 @@ export default function Library() {
     }, 450)
   }, [load, refreshSummary])
 
-  const jobs = useJobs((ev) => {
+  useJobs((ev) => {
     if (ev.type === 'job_done' || ev.type === 'job_error' || ev.type === 'scan_complete') {
       scheduleReload()
     }
@@ -547,33 +516,11 @@ export default function Library() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const isSongFullyReady = (x: SongDTO) =>
-    x.status === 'ready' && Boolean(x.hasScore) && Boolean(x.hasMix) && Boolean(x.hasMidi)
-
-  const liveSongs = useMemo(() => {
-    return songs.map((song) => {
-      const live = jobs.bySong[song.id]
-      if (!live) return song
-      if (live.status === 'running') {
-        return {
-          ...song,
-          status: isSongFullyReady(song) ? song.status : ('processing' as const),
-          progress: live.progress,
-          stage: live.label || live.step || '完整识别（转谱 + 伴奏分离）',
-        }
-      }
-      if (live.status === 'failed' && !isSongFullyReady(song)) {
-        return { ...song, status: 'failed' as const, error: live.error || song.error }
-      }
-      return song
-    })
-  }, [songs, jobs.bySong])
-
   // Client-side filter/sort fallback when backend returns an unpaginated list
   const clientFilteredList = useMemo(() => {
-    if (serverPageMeta?.isPaginated) return liveSongs
+    if (serverPageMeta?.isPaginated) return songs
     const qLower = debouncedQ.toLowerCase()
-    let l = liveSongs.filter((x) => {
+    let l = songs.filter((x) => {
       if (
         qLower &&
         !(x.title + ' ' + x.artist + ' ' + (x.album || '') + ' ' + (x.relPath || x.file || '') + ' ' + (x.genre || ''))
@@ -582,20 +529,12 @@ export default function Library() {
       ) {
         return false
       }
-      const isReady = isSongFullyReady(x)
-      if (status === 'ready' && !isReady) return false
-      if (status === 'in_queue' && x.status !== 'processing' && x.status !== 'queued') return false
-      if (status === 'pending' && isReady) return false
-      if (status === 'processing' && x.status !== 'processing') return false
-      if (status === 'queued' && x.status !== 'queued') return false
-      if (status === 'failed' && x.status !== 'failed') return false
-      if (status === 'starred' && !x.inRepertoire) return false
       if (source === 'vocal' && x.melody === 'inst') return false
       if (source === 'inst' && x.melody === 'vocal') return false
       if (genre !== 'all' && x.genre !== genre) return false
       const d = s.allowTranspose ? x.bestKeyDifficulty || x.difficulty : x.difficulty
-      if (maxDiff < 10 && isReady && d > maxDiff) return false
-      if (bpm < 220 && isReady && x.bpm > 0 && x.bpm > bpm) return false
+      if (maxDiff < 10 && d > maxDiff) return false
+      if (bpm < 220 && x.bpm > 0 && x.bpm > bpm) return false
       return true
     })
     if (sort === 'diff') {
@@ -608,7 +547,7 @@ export default function Library() {
       l = [...l].sort((a, b) => (a.artist || '').localeCompare(b.artist || '', 'zh-Hans-CN'))
     }
     return l
-  }, [serverPageMeta, liveSongs, debouncedQ, status, source, genre, maxDiff, bpm, sort, s.allowTranspose])
+  }, [serverPageMeta, songs, debouncedQ, source, genre, maxDiff, bpm, sort, s.allowTranspose])
 
   const filteredTotal = serverPageMeta?.isPaginated ? serverPageMeta.filteredTotal : clientFilteredList.length
   const totalPages = serverPageMeta?.isPaginated
@@ -626,27 +565,14 @@ export default function Library() {
   // Final visible slice: strictly capped to pageSize so DOM never mounts hundreds/thousands of rows
   const pageSongs = useMemo(() => {
     if (serverPageMeta?.isPaginated) {
-      return liveSongs.slice(0, pageSize)
+      return songs.slice(0, pageSize)
     }
     const start = (safePage - 1) * pageSize
     return clientFilteredList.slice(start, start + pageSize)
-  }, [serverPageMeta, liveSongs, clientFilteredList, safePage, pageSize])
+  }, [serverPageMeta, songs, clientFilteredList, safePage, pageSize])
 
   const effectiveCounts = counts ?? (summary.counts.total > 0 ? summary.counts : null)
-  const totalLibraryCount =
-    effectiveCounts?.total ??
-    serverPageMeta?.total ??
-    liveSongs.length
-  const readyCount =
-    effectiveCounts?.ready ??
-    liveSongs.filter((x) => isSongFullyReady(x)).length
-  const failedCount =
-    effectiveCounts?.failed ??
-    liveSongs.filter((x) => x.status === 'failed').length
-  const inQueueCount =
-    effectiveCounts != null
-      ? (effectiveCounts.processing ?? 0) + (effectiveCounts.queued ?? 0)
-      : liveSongs.filter((x) => x.status === 'processing' || x.status === 'queued').length
+  const totalLibraryCount = effectiveCounts?.ready ?? serverPageMeta?.total ?? songs.length
 
   const rangeStart = filteredTotal === 0 ? 0 : (safePage - 1) * pageSize + 1
   const rangeEnd = filteredTotal === 0 ? 0 : Math.min(filteredTotal, (safePage - 1) * pageSize + pageSongs.length)
@@ -654,7 +580,6 @@ export default function Library() {
 
   const hasActiveFilters =
     Boolean(debouncedQ) ||
-    status !== 'all' ||
     source !== 'all' ||
     genre !== 'all' ||
     maxDiff < 10 ||
@@ -700,7 +625,6 @@ export default function Library() {
   const resetAllFilters = () => {
     setQInput('')
     setDebouncedQ('')
-    setStatus('all')
     setSource('all')
     setGenre('all')
     setMaxDiffInput(10)
@@ -709,23 +633,6 @@ export default function Library() {
     setBpm(220)
     setPage(1)
   }
-
-  const activeQueue =
-    jobs.running.length > 0
-      ? jobs.running
-      : liveSongs
-          .filter((x) => x.status === 'processing')
-          .map((x) => ({
-            id: 0,
-            songId: x.id,
-            songTitle: x.title,
-            stage: 'full_pipeline',
-            status: 'running' as const,
-            priority: 0,
-            progress: x.progress,
-            label: x.stage || '完整识别中',
-          }))
-  const songMap = useMemo(() => new Map(liveSongs.map((x) => [x.id, x])), [liveSongs])
 
   const formatScanResult = (res: ScanLibraryResponse): ScanFeedbackState => {
     const total = res.total ?? res.totalSongs ?? res.counts?.total ?? res.scanned
@@ -798,24 +705,15 @@ export default function Library() {
     setUploading(true)
     try {
       const res = await api.uploadSong(file)
-      showToast(`已导入《${res.title || res.song?.title || file.name}》，已加入优先转谱队列`)
+      setScanFeedback(null)
+      showToast(`已导入《${res.title || res.song?.title || file.name}》，可在任务中心查看进度`)
+      void jobsBus.pollOnce()
       await Promise.all([load(true), refreshSummary()])
     } catch (e) {
       showToast(`导入失败：${e instanceof Error ? e.message : '未知错误'}`)
     } finally {
       setUploading(false)
       if (fileRef.current) fileRef.current.value = ''
-    }
-  }
-
-  const handlePrioritize = async (e: React.MouseEvent, x: SongDTO, stage?: 'full_pipeline' | 'score_fast' | 'full_stems') => {
-    e.stopPropagation()
-    try {
-      await api.prioritizeSong(x.id, stage ?? 'full_pipeline')
-      showToast(`已优先排队完整识别（转谱 + 伴奏分离）：《${x.title}》`)
-      scheduleReload()
-    } catch (err) {
-      showToast(`操作失败：${err instanceof Error ? err.message : '未知错误'}`)
     }
   }
 
@@ -891,7 +789,6 @@ export default function Library() {
       page,
       pageSize,
       q: qInput.trim(),
-      status,
       source,
       genre,
       maxDiff: maxDiffInput,
@@ -912,17 +809,13 @@ export default function Library() {
     }
     const qs = buildSearchParams(liveSnapshot).toString()
     return qs ? `/library?${qs}` : '/library'
-  }, [page, pageSize, qInput, status, source, genre, maxDiffInput, bpmInput, sort, view])
+  }, [page, pageSize, qInput, source, genre, maxDiffInput, bpmInput, sort, view])
 
   const openSong = (x: SongDTO) => {
     if (isSongFullyReady(x)) {
       nav(`/songs/${encodeURIComponent(x.id)}`, { state: { from: getLiveReturnUrl() } })
     }
   }
-
-  const continueItem = !continueDismissed ? summary.continueItem : null
-  const isQueueTabActive =
-    status === 'in_queue' || status === 'pending' || status === 'processing' || status === 'queued'
 
   return (
     <div className="page fade-in">
@@ -1019,18 +912,7 @@ export default function Library() {
                         更新 <b>{scanFeedback.updated}</b> 首
                       </span>
                     )}
-                    {scanFeedback.queued != null && (
-                      <span className={`lib-scan-pill ${scanFeedback.queued > 0 ? 'accent' : ''}`}>
-                        排队转谱 <b>{scanFeedback.queued}</b> 首
-                      </span>
-                    )}
-                    {scanFeedback.requeued != null &&
-                      scanFeedback.requeued > 0 &&
-                      scanFeedback.requeued !== scanFeedback.queued && (
-                        <span className="lib-scan-pill accent">
-                          失败重排 <b>{scanFeedback.requeued}</b> 首
-                        </span>
-                      )}
+                    {!!scanFeedback.queued && <Link to="/tasks" className="lib-scan-pill accent">查看任务中心</Link>}
                   </span>
                 )}
               </>
@@ -1111,20 +993,6 @@ export default function Library() {
           )}
         </label>
         <Select
-          label="状态"
-          value={isQueueTabActive ? 'in_queue' : status}
-          onChange={(v) => {
-            setStatus(v as typeof status)
-            setPage(1)
-          }}
-          options={[
-            { value: 'all', label: '全部', hint: totalLibraryCount || undefined },
-            { value: 'ready', label: '可练习', hint: readyCount || undefined },
-            { value: 'in_queue', label: '转谱队列', hint: inQueueCount || undefined },
-            ...(failedCount > 0 || status === 'failed' ? [{ value: 'failed', label: '待重试', hint: failedCount || undefined }] : []),
-          ]}
-        />
-        <Select
           label="旋律"
           value={source}
           onChange={(v) => {
@@ -1204,11 +1072,6 @@ export default function Library() {
             共 <strong>{filteredTotal}</strong> 首
           </span>
           {hasActiveFilters && totalLibraryCount > filteredTotal && <span className="faint">（全库 {totalLibraryCount} 首）</span>}
-          <span className="faint">
-            · 已识别 {readyCount}
-            {inQueueCount > 0 && ` · 后台识别中 ${inQueueCount}`}
-            {failedCount > 0 && ` · 待重试 ${failedCount}`}
-          </span>
           {hasActiveFilters && (
             <button className="result-reset" onClick={resetAllFilters} title="清空搜索与筛选条件">
               <RotateCcw size={11} />清除筛选
@@ -1234,7 +1097,7 @@ export default function Library() {
           <div className="muted" style={{ fontSize: 13 }}>
             {totalLibraryCount === 0 && !hasActiveFilters
               ? '点击右上角「重新扫描曲库」遍历本地曲库目录，或手动导入音频文件。'
-              : '尝试放宽难度 / BPM 上限、切换状态标签或清空搜索词。'}
+              : '尝试放宽难度、BPM 上限或清空搜索词。'}
           </div>
           {totalLibraryCount === 0 && !hasActiveFilters ? (
             <button className="btn primary" onClick={handleScan} disabled={scanning}>
@@ -1263,16 +1126,14 @@ export default function Library() {
                     记谱调 <span className="faint">({presetShortLabel(s.instrumentPreset)})</span>
                   </span>
                   <span>难度</span>
-                  <span>状态</span>
+                  <span>练习进度</span>
                   <span />
                 </div>
                 {pageSongs.map((x) => {
-                  const isPlayable = isSongFullyReady(x)
-                  const liveJob = jobs.bySong[x.id]
                   const diffVal = s.allowTranspose ? x.bestKeyDifficulty || x.difficulty : x.difficulty
                   const starred = Boolean(x.inRepertoire)
                   return (
-                    <div key={x.id} className={`tr lib-tr ${!isPlayable ? 'pending' : ''}`} onClick={() => openSong(x)}>
+                    <div key={x.id} className="tr lib-tr" onClick={() => openSong(x)}>
                       <button
                         className={`star-btn ${starred ? 'on' : ''}`}
                         title={starred ? '已加入「我的练曲」（点击移出）' : '加入「我的练曲」'}
@@ -1311,14 +1172,14 @@ export default function Library() {
                       </span>
                       <span className="muted ellipsis">{x.genre || '—'}</span>
                       <span>
-                        {isPlayable ? <SourceTag m={x.melody} /> : <span className="faint" style={{ fontSize: 12 }}>待识别</span>}
+                        <SourceTag m={x.melody} />
                       </span>
-                      <span className="num">{isPlayable && x.bpm ? Math.round(x.bpm) : '—'}</span>
+                      <span className="num">{x.bpm ? Math.round(x.bpm) : '—'}</span>
                       <span className="num">
-                        {isPlayable ? writtenKey(x, s.instrumentPreset) : <span className="faint">—</span>}
+                        {writtenKey(x, s.instrumentPreset)}
                       </span>
                       <span className="row" style={{ gap: 8 }}>
-                        {isPlayable && diffVal > 0 ? (
+                        {diffVal > 0 ? (
                           <>
                             <DiffMeter value={diffVal} />
                             <span className="num faint" style={{ fontSize: 12 }}>{diffVal}</span>
@@ -1328,80 +1189,47 @@ export default function Library() {
                         )}
                       </span>
                       <span>
-                        {isPlayable ? (
-                          liveJob && liveJob.status === 'running' ? (
-                            <span className="row faint" style={{ gap: 6, fontSize: 12 }}>
-                              <Loader2 size={12} className="spin" />
-                              {liveJob.label || '生成伴奏'} {Math.round(liveJob.progress)}%
-                            </span>
-                          ) : starred ? (
-                            <button
-                              className={`rep-badge st-${x.repertoireStatus || 'queued'}`}
-                              title="查看本曲练习进度"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                nav(`/songs/${encodeURIComponent(x.id)}?panel=progress`, { state: { from: getLiveReturnUrl() } })
-                              }}
-                            >
-                              {REP_STATUS_LABEL[x.repertoireStatus || 'queued']}
-                              {x.sessions > 0 && <span className="num"> · {x.sessions}次</span>}
-                            </button>
-                          ) : x.sessions > 0 ? (
-                            <button
-                              className="rep-badge st-muted"
-                              title="查看历史练习"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                nav(`/songs/${encodeURIComponent(x.id)}?panel=progress`, { state: { from: getLiveReturnUrl() } })
-                              }}
-                            >
-                              试吹 {x.sessions} 次
-                            </button>
-                          ) : (
-                            <span className="faint" style={{ fontSize: 12 }}>可练习</span>
-                          )
-                        ) : x.status === 'processing' ? (
-                          <span className="row faint" style={{ gap: 6, fontSize: 12 }}>
-                            <Loader2 size={12} className="spin" />
-                            {x.stage || '识别中'} {Math.round(x.progress || 0)}%
-                          </span>
-                        ) : x.status === 'queued' ? (
+                        {starred ? (
                           <button
-                            className="btn ghost sm"
-                            style={{ height: 24, padding: '0 8px', fontSize: 11 }}
-                            onClick={(e) => void handlePrioritize(e, x, 'full_pipeline')}
+                            className={`rep-badge st-${x.repertoireStatus || 'queued'}`}
+                            title="查看本曲练习进度"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              nav(`/songs/${encodeURIComponent(x.id)}?panel=progress`, { state: { from: getLiveReturnUrl() } })
+                            }}
                           >
-                            <Zap size={11} />优先识别
+                            {REP_STATUS_LABEL[x.repertoireStatus || 'queued']}
+                            {x.sessions > 0 && <span className="num"> · {x.sessions}次</span>}
+                          </button>
+                        ) : x.sessions > 0 ? (
+                          <button
+                            className="rep-badge st-muted"
+                            title="查看历史练习"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              nav(`/songs/${encodeURIComponent(x.id)}?panel=progress`, { state: { from: getLiveReturnUrl() } })
+                            }}
+                          >
+                            试吹 {x.sessions} 次
                           </button>
                         ) : (
-                          <button
-                            className="btn ghost sm"
-                            style={{ height: 24, padding: '0 8px', fontSize: 12, color: 'var(--bad)' }}
-                            title={x.error || '识别失败，点击重新排队'}
-                            onClick={(e) => void handlePrioritize(e, x, 'full_pipeline')}
-                          >
-                            <TriangleAlert size={12} />重试
-                          </button>
+                          <span className="faint" style={{ fontSize: 12 }}>可练习</span>
                         )}
                       </span>
                       <span className="row-actions" style={{ display: 'flex', gap: 4, justifyContent: 'flex-end' }}>
-                        {isPlayable && (
-                          <>
-                            <button
-                              className="btn icon sm ghost"
-                              title="转谱检视"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                nav(`/songs/${encodeURIComponent(x.id)}/inspect`, { state: { from: getLiveReturnUrl() } })
-                              }}
-                            >
-                              <AudioWaveform size={13} />
-                            </button>
-                            <button className="btn icon sm play" title="听谱 / 吹奏">
-                              <Play size={13} fill="currentColor" />
-                            </button>
-                          </>
-                        )}
+                        <button
+                          className="btn icon sm ghost"
+                          title="转谱检视"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            nav(`/songs/${encodeURIComponent(x.id)}/inspect`, { state: { from: getLiveReturnUrl() } })
+                          }}
+                        >
+                          <AudioWaveform size={13} />
+                        </button>
+                        <button className="btn icon sm play" title="听谱 / 吹奏">
+                          <Play size={13} fill="currentColor" />
+                        </button>
                       </span>
                     </div>
                   )
@@ -1410,10 +1238,9 @@ export default function Library() {
             ) : (
               <div className="grid">
                 {pageSongs.map((x) => {
-                  const isPlayable = isSongFullyReady(x)
                   const starred = Boolean(x.inRepertoire)
                   return (
-                    <div key={x.id} className={`tile ${!isPlayable ? 'pending' : ''}`} onClick={() => openSong(x)}>
+                    <div key={x.id} className="tile" onClick={() => openSong(x)}>
                       <div className="tile-cover">
                         <Cover seed={x.file || x.id} hue={x.hue} size="100%" title={x.title} coverUrl={x.coverUrl} radius={16} />
                         <button
@@ -1423,40 +1250,17 @@ export default function Library() {
                         >
                           <Star size={14} fill={starred ? 'currentColor' : 'none'} />
                         </button>
-                        {isPlayable && (
-                          <button className="tile-play" title="打开乐谱">
-                            <Play size={16} fill="currentColor" />
-                          </button>
-                        )}
-                        {x.status === 'processing' && (
-                          <div className="tile-progress">
-                            <div className="bar"><i style={{ width: `${Math.max(4, x.progress || 0)}%` }} /></div>
-                          </div>
-                        )}
+                        <button className="tile-play" title="打开乐谱">
+                          <Play size={16} fill="currentColor" />
+                        </button>
                       </div>
                       <div className="title ellipsis">{x.title}</div>
                       <div className="sub ellipsis">{x.artist}</div>
                       <div className="row" style={{ gap: 8, marginTop: 8 }}>
-                        {isPlayable ? (
-                          <>
-                            <DiffMeter value={x.difficulty || 1} width={48} />
-                            <span className="faint num" style={{ fontSize: 11.5 }}>
-                              {x.bpm ? `${Math.round(x.bpm)} BPM` : ''}
-                            </span>
-                          </>
-                        ) : x.status === 'queued' ? (
-                          <button
-                            className="btn ghost sm"
-                            style={{ height: 24, padding: '0 8px', fontSize: 11 }}
-                            onClick={(e) => void handlePrioritize(e, x, 'score_fast')}
-                          >
-                            <Sparkles size={11} />优先转谱
-                          </button>
-                        ) : (
-                          <span className="faint" style={{ fontSize: 11.5 }}>
-                            {x.status === 'processing' ? `${Math.round(x.progress || 0)}%` : '失败'}
-                          </span>
-                        )}
+                        <DiffMeter value={x.difficulty || 1} width={48} />
+                        <span className="faint num" style={{ fontSize: 11.5 }}>
+                          {x.bpm ? `${Math.round(x.bpm)} BPM` : ''}
+                        </span>
                       </div>
                     </div>
                   )

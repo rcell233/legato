@@ -5,9 +5,9 @@ import hmac
 import json
 import time
 import uuid
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
 from backend import config, db
@@ -72,10 +72,11 @@ def health(request: Request) -> dict[str, Any]:
 
 
 @router.get("/api/jobs")
-def get_jobs(request: Request, limit: int = 80) -> dict[str, Any]:
+def get_jobs(request: Request, limit: int = Query(80, ge=1, le=500), offset: int = Query(0, ge=0),
+             status: Literal["all", "active", "done", "failed", "cancelled"] = "all") -> dict[str, Any]:
     sched = getattr(request.app.state, "scheduler", None)
     if sched:
-        return sched.list_jobs(limit=limit)
+        return sched.list_jobs(limit=limit, offset=offset, status=status)
     return {
         "jobs": [],
         "running": [],
@@ -86,6 +87,16 @@ def get_jobs(request: Request, limit: int = 80) -> dict[str, Any]:
         "gpuOnline": False,
         "gpuDetail": None,
     }
+
+
+@router.post("/api/jobs/{job_id}/{action}")
+def manage_job(request: Request, job_id: int, action: Literal["cancel", "prioritize", "retry"]) -> dict[str, Any]:
+    try:
+        return request.app.state.scheduler.manage_job(job_id, action)
+    except KeyError:
+        raise HTTPException(404, "找不到该任务")
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
 
 
 @router.post("/api/internal/gpu-webhook")

@@ -176,7 +176,10 @@ export const api = {
 
   getToday: () => req<TodayResponse>('/api/today'),
 
-  listJobs: () => req<JobsResponse>('/api/jobs'),
+  listJobs: (params: { status?: string; offset?: number; limit?: number } = {}) =>
+    req<JobsResponse>(`/api/jobs${qs(params)}`),
+  manageJob: (id: number, action: 'cancel' | 'prioritize' | 'retry') =>
+    req<{ jobId: number; status: string }>(`/api/jobs/${id}/${action}`, { method: 'POST' }),
 
   getSettings: () => req<Record<string, unknown>>('/api/settings'),
 
