@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import Mock, patch
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -522,6 +523,22 @@ class JobSchedulerRemoteAndOfflineTests(unittest.TestCase):
             row = conn.execute("SELECT status, error FROM job WHERE song_id = 'song-cpu-only'").fetchone()
             self.assertEqual(row["status"], "queued")
             self.assertIsNone(row["error"])
+
+    @patch.object(config, "GPU_ON_DEMAND", True)
+    def test_on_demand_only_probes_with_pending_work(self) -> None:
+        client = Mock()
+        client.check_health.return_value = {"ok": True}
+        scheduler = JobScheduler(JobBroadcaster(), data_dir=self.data_dir, gpu_client=client)
+        scheduler._wake.wait = Mock(side_effect=lambda **_: scheduler._stop.set())
+        scheduler._run_loop()
+        client.check_health.assert_not_called()
+
+        self._insert_song_and_job("song-on-demand")
+        scheduler._stop.clear()
+        with patch.object(scheduler, "_execute_remote_job", side_effect=lambda *_: scheduler._stop.set()) as execute:
+            scheduler._run_loop()
+        client.check_health.assert_called_once()
+        execute.assert_called_once()
 
     def test_remote_gpu_offline_backoff_then_auto_resume_full_flow(self) -> None:
         song_id = "song-remote-flow"

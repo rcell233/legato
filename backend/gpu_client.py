@@ -177,7 +177,9 @@ class RemoteGpuClient:
             raise ValueError("RemoteGpuClient requires a non-empty base_url")
         self.api_key = api_key.strip()
         self.retry_delays = retry_delays
-        self.health_timeout = health_timeout or httpx.Timeout(connect=3.0, read=5.0, write=5.0, pool=5.0)
+        self.health_timeout = health_timeout or httpx.Timeout(
+            connect=3.0, read=60.0 if config.GPU_ON_DEMAND else 5.0, write=5.0, pool=5.0
+        )
         self.submit_timeout = submit_timeout or httpx.Timeout(connect=10.0, write=120.0, read=30.0, pool=10.0)
         self.poll_timeout = poll_timeout or httpx.Timeout(connect=5.0, read=10.0, write=10.0, pool=5.0)
         self.download_timeout = download_timeout or httpx.Timeout(connect=10.0, read=180.0, write=30.0, pool=10.0)

@@ -73,6 +73,13 @@ class FullStemsPipeline:
         infer_stem = self._infer_stem
         assert infer_stem is not None
 
+        # stem-splitter has a separate compile switch from Tsumugi AMT.
+        # Avoid rebuilding its fullgraph kernels on short-lived GPU workers.
+        if os.environ.get("GPU_COMPILE_SEPARATOR") == "0":
+            infer_stem.SeparationConfig = functools.partial(
+                infer_stem.SeparationConfig, torch_compile=False
+            )
+
         # Hook 1: stem separation batch progress (5% -> 35%)
         orig_sep = self._orig_separate
         if orig_sep is not None:

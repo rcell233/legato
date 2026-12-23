@@ -86,6 +86,10 @@ chmod +x tools/start_cpu.sh
 
 ---
 
+## Modal 按需转谱
+
+在项目根目录运行 `python -m deploy.setup_modal --smoke` 可准备模型、部署服务，并用 16 秒合成音频检验云端推理。脚本验证成功后会把地址和按需模式写入本机 `.env`。首次安装、模型来源、CPU 主机接入和停用方法见 [Modal 部署说明](deploy/Modal.md)。
+
 ## 远端 GCP GPU 推理节点部署（按需转谱）
 
 `gpu_service/` 与 `backend/` 零代码耦合，可独立部署在任意配备 NVIDIA GPU（建议 ≥12 GB VRAM，如 GCP L4 / T4）的虚拟机上。平时可将 GPU VM 关机以节省费用，有新歌需要转谱时开机即可自动拉取队列。
@@ -156,6 +160,7 @@ python tools/batch_remote.py direct --gpu-url https://gpu.legato.example.com --g
 | `SCORE_LIB_GPU_MODE` | `auto` | `auto`（有 `GPU_API_URL` 时启用远端，否则禁用）/ `remote` / `disabled` |
 | `GPU_API_URL` | *空* | 远端 GPU 服务 HTTPS 地址（留空即纯 CPU 模式） |
 | `GPU_API_KEY` | *空* | 调用远端 GPU 的 Bearer / X-API-Key 共享密钥 |
+| `GPU_ON_DEMAND` | `0` | Modal 设为 `1`，队列为空时跳过探活，允许 API 冷启动 |
 | `GPU_WEBHOOK_URL` / `GPU_WEBHOOK_SECRET` | *空* | 可选完成回调地址与 HMAC 签名密钥（内网主机无需配置，轮询即可工作） |
 | `GPU_JOB_TIMEOUT_SEC` | `900` | 单首曲目最大推理等待秒数 |
 | `GPU_POLL_INTERVAL_SEC` | `2.5` | 远端任务进度轮询间隔（秒） |

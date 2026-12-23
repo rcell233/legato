@@ -1,0 +1,4 @@
+# Local deployment client. CUDA dependencies are installed inside Modal.
+modal>=1.7.1,<1.8
+httpx>=0.28,<1
+python-dotenv>=1,<2

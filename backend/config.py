@@ -59,6 +59,7 @@ DISABLE_WORKER = os.environ.get("SCORE_LIB_DISABLE_WORKER", "0").lower() in (
 GPU_MODE = os.environ.get("SCORE_LIB_GPU_MODE", "auto").strip().lower() or "auto"
 GPU_API_URL = os.environ.get("GPU_API_URL", "").strip().rstrip("/")
 GPU_API_KEY = os.environ.get("GPU_API_KEY", "").strip()
+GPU_ON_DEMAND = os.environ.get("GPU_ON_DEMAND", "").strip().lower() in ("1", "true", "yes", "on")
 GPU_WEBHOOK_URL = os.environ.get("GPU_WEBHOOK_URL", "").strip()
 GPU_WEBHOOK_SECRET = os.environ.get("GPU_WEBHOOK_SECRET", "").strip()
 GPU_JOB_TIMEOUT_SEC = float(os.environ.get("GPU_JOB_TIMEOUT_SEC", "900"))

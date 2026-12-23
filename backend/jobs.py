@@ -139,6 +139,8 @@ class JobScheduler:
                 return self._gpu_detail
         if not config.GPU_API_URL and self._gpu_client is None:
             return "GPU_API_URL not configured"
+        if config.GPU_ON_DEMAND:
+            return "On demand (idle)"
         return "Waiting for remote GPU health check"
 
     @property
@@ -323,18 +325,25 @@ class JobScheduler:
 
     def _run_loop(self) -> None:
         while not self._stop.is_set():
+            job = self._next_reattachable_job() or self._next_queued_job()
+            if not job and config.GPU_ON_DEMAND:
+                if self._wake.wait(timeout=2.0):
+                    self._wake.clear()
+                continue
+
             client = self._get_client()
             if client is None:
                 self._set_gpu_offline("GPU_API_URL not configured")
                 self._wait_backoff()
                 continue
 
-            if not self._gpu_online:
+            if not self._gpu_online or (
+                config.GPU_ON_DEMAND and time.monotonic() - self._last_health_probe >= 30.0
+            ):
                 if not self._probe_remote_health(client):
                     self._wait_backoff()
                     continue
 
-            job = self._next_reattachable_job() or self._next_queued_job()
             if not job:
                 if time.monotonic() - self._last_health_probe >= 30.0:
                     self._probe_remote_health(client)

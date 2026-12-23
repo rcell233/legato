@@ -10,6 +10,7 @@ from typing import Any, AsyncIterator
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
+from starlette.concurrency import run_in_threadpool
 
 from .auth import require_api_key
 from .config import GpuServiceConfig
@@ -74,19 +75,22 @@ async def _iter_upload_file(upload_file: Any, chunk_size: int = CHUNK_SIZE) -> A
         yield chunk
 
 
-def create_app(cfg: GpuServiceConfig | None = None) -> FastAPI:
+def create_app(cfg: GpuServiceConfig | None = None, *, manager: JobManager | None = None) -> FastAPI:
     """Create a configured standalone FastAPI GPU service application."""
-    config = cfg or GpuServiceConfig.from_env()
-    storage = StorageManager(config.storage_dir)
-    job_manager = JobManager(config, storage)
+    if manager is None:
+        config = cfg or GpuServiceConfig.from_env()
+        manager = JobManager(config, StorageManager(config.storage_dir))
+    job_manager = manager
+    storage = manager.storage
+    config = manager.cfg
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
-        job_manager.start()
+        await run_in_threadpool(job_manager.start)
         try:
             yield
         finally:
-            job_manager.stop()
+            await run_in_threadpool(job_manager.stop)
 
     app = FastAPI(
         title="Legato Remote GPU Inference Service",
@@ -291,7 +295,8 @@ def create_app(cfg: GpuServiceConfig | None = None) -> FastAPI:
             callback_url = str(callback_url).strip() or None
 
         try:
-            job_view, position, _created = job_manager.submit_job(
+            job_view, position, _created = await run_in_threadpool(
+                job_manager.submit_job,
                 song_id=song_id,
                 audio_sha256=audio_sha,
                 filename=filename,
