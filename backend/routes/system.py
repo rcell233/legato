@@ -58,6 +58,7 @@ def health(request: Request) -> dict[str, Any]:
     return {
         "ok": True,
         "songsTotal": total,
+        "authEnabled": request.app.state.access.enabled,
         "scoreReady": score_ready,
         "fullReady": full_ready,
         "queuedJobs": queued,

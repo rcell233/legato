@@ -395,6 +395,7 @@ async function tryServeDirectMedia(req, res, rawPath, rawQuery) {
   const ext = path.extname(matchedPath).toLowerCase()
   const mime = forcedMime || MIME_TYPES[ext] || 'application/octet-stream'
 
+  if (req.privateMedia) cacheControl = 'private, no-store'
   const conditionalHeaders = {
     'Cache-Control': cacheControl,
     ETag: etag,
@@ -567,7 +568,7 @@ function pickEncoding(req, entry) {
 }
 
 function proxyHttpRequest(req, res) {
-  const headers = { ...req.headers, host: UPSTREAM_HOST_HEADER }
+  const headers = { ...req.headers, host: req.headers.host || UPSTREAM_HOST_HEADER }
   const clientIp = req.socket?.remoteAddress || ''
   if (clientIp) {
     headers['x-forwarded-for'] = headers['x-forwarded-for']
@@ -621,7 +622,7 @@ function serveStaticFile(req, res, filePath, relUrlPath) {
 
   const ext = path.extname(filePath).toLowerCase()
   const mime = MIME_TYPES[ext] || 'application/octet-stream'
-  const cacheControl = getCacheControl(relUrlPath)
+  const cacheControl = res.getHeader('Cache-Control') || getCacheControl(relUrlPath)
   const entry = getOrLoadAsset(filePath, stat)
 
   const headers = {
@@ -655,13 +656,56 @@ function serveStaticFile(req, res, filePath, relUrlPath) {
   return true
 }
 
-const server = http.createServer((req, res) => {
+// FastAPI owns the sessions, even when the two processes have different environments.
+// Check before opening files, including Range / conditional requests and deep links.
+async function allowLocalFile(req, res, media) {
+  const reply = await fetch(new URL('/api/auth/session', API_TARGET), {
+    headers: { cookie: req.headers.cookie || '' },
+    redirect: 'error',
+    signal: AbortSignal.timeout(6000),
+  })
+  if (!reply.ok) throw new Error('Access check unavailable')
+  const session = await reply.json()
+  if (session.enabled === false) return true
+  if (session.enabled !== true) throw new Error('Invalid access check')
+  res.setHeader('Cache-Control', 'private, no-store')
+  if (!session.authenticated) {
+    if (media) {
+      res.writeHead(401, { 'X-Legato-Auth': 'required' })
+    } else {
+      res.writeHead(303, { Location: session.origin + '/api/auth/login?next=' + encodeURIComponent(req.url || '/') })
+    }
+    res.end()
+    return false
+  }
+  if (media) {
+    req.privateMedia = true
+  } else {
+    const cookie = reply.headers.get('set-cookie')
+    if (cookie) res.setHeader('Set-Cookie', cookie)
+  }
+  return true
+}
+
+const server = http.createServer(async (req, res) => {
   const rawUrl = req.url || '/'
   const qIdx = rawUrl.indexOf('?')
   const rawPath = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl
   const rawQuery = qIdx >= 0 ? rawUrl.slice(qIdx + 1) : ''
 
-  if (rawPath === '/media' || rawPath.startsWith('/media/')) {
+  const media = rawPath === '/media' || rawPath.startsWith('/media/')
+  const publicAsset = /^\/(assets|audio)\/[\w.-]+$/.test(rawPath) && STATIC_EXT_RE.test(rawPath)
+  if (media || (!isProxyPath(rawPath) && !publicAsset)) {
+    try {
+      if (!(await allowLocalFile(req, res, media)) || res.destroyed) return
+    } catch {
+      res.writeHead(503, { 'Cache-Control': 'no-store' })
+      res.end('Access check unavailable')
+      return
+    }
+  }
+
+  if (media) {
     tryServeDirectMedia(req, res, rawPath, rawQuery)
       .then((handled) => {
         if (!handled && !req.aborted && !res.writableEnded && !res.destroyed) {
@@ -753,7 +797,7 @@ server.on('upgrade', (req, socket, head) => {
       const k = rawHeaders[i]
       const v = rawHeaders[i + 1]
       if (k.toLowerCase() === 'host') {
-        lines.push(`Host: ${UPSTREAM_HOST_HEADER}`)
+        lines.push(`Host: ${v}`)
         hasHost = true
       } else {
         lines.push(`${k}: ${v}`)

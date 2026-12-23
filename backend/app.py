@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 
-from backend import config, db, media
+from backend import auth, config, db, media
 from backend.jobs import JobBroadcaster, JobScheduler
 from backend.library import scan_library
 from backend.routes import practice, segments, songs, system
@@ -68,9 +68,10 @@ class _ApiGZipMiddleware:
 
 
 app.add_middleware(_ApiGZipMiddleware, minimum_size=512)
+access = auth.install(app)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
+    allow_origins=[] if access.enabled else [
         "http://localhost:5288",
         "http://127.0.0.1:5288",
         "http://localhost:5173",

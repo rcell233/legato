@@ -656,6 +656,7 @@ export interface JobsResponse {
 
 export interface HealthResponse {
   ok: boolean
+  authEnabled?: boolean
   songsTotal: number
   scoreReady: number
   fullReady: number

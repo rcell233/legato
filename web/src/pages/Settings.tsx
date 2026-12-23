@@ -50,7 +50,7 @@ const PATCHES = [
 ]
 
 export default function Settings() {
-  const { s, set, setMidiConnectedName } = useSettings()
+  const { s, set, setMidiConnectedName, summary } = useSettings()
   const loc = useLocation()
   const [midiStatus, setMidiStatus] = useState<MidiAccessStatus | null>(null)
   const [breathLevel, setBreathLevel] = useState(0)
@@ -194,6 +194,11 @@ export default function Settings() {
           <h1 className="page-title">设置</h1>
           <div className="page-sub">选定常用记谱调性后全库统一记谱，切歌永不自动切换；支持按曲微调 ±8va 与电吹管 MIDI 接入。</div>
         </div>
+        {summary.authEnabled && (
+          <form method="post" action="/api/auth/logout">
+            <button className="btn" type="submit"><ShieldCheck size={16} />退出登录</button>
+          </form>
+        )}
       </div>
 
       {/* 1. Notation Key Presets (4-Card Symmetrical Grid) */}

@@ -9,6 +9,11 @@ import './styles/practice.css'
 import App from './App'
 import { SettingsProvider } from './state'
 
+// Recheck the server before restoring a private view from the browser's back/forward cache.
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) window.location.reload()
+})
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <SettingsProvider>

@@ -12,9 +12,9 @@ export default defineConfig({
     host: true,
     allowedHosts: true,
     proxy: {
-      '/api': { target: apiTarget, changeOrigin: true },
-      '/media': { target: apiTarget, changeOrigin: true },
-      '/ws': { target: wsTarget, ws: true, changeOrigin: true },
+      '/api': { target: apiTarget, changeOrigin: false },
+      '/media': { target: apiTarget, changeOrigin: false },
+      '/ws': { target: wsTarget, ws: true, changeOrigin: false },
     },
   },
   build: {

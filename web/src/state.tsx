@@ -61,6 +61,7 @@ const DEFAULTS: Settings = {
 }
 
 export interface NavSummary {
+  authEnabled?: boolean
   counts: SongCounts
   repertoireCount: number
   practicedCount: number
@@ -211,6 +212,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
           firstReadySongId: songsRes ? (readySong?.id ?? null) : prev.firstReadySongId,
           latestSessionId: latestSessionId ?? prev.latestSessionId,
           workerAlive: Boolean(healthRes?.workerAlive),
+          authEnabled: healthRes?.authEnabled ?? prev.authEnabled,
           gpuMode: healthRes?.gpuMode ?? prev.gpuMode,
           gpuOnline: healthRes?.gpuOnline ?? (healthRes ? Boolean(healthRes.workerAlive) : prev.gpuOnline),
           gpuDetail: healthRes?.gpuDetail ?? null,

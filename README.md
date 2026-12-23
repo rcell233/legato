@@ -86,6 +86,14 @@ chmod +x tools/start_cpu.sh
 
 ---
 
+## 可选的网站访问密码
+
+默认不要求登录。需要公开到互联网时，在 CPU 主机项目根目录运行 `python -m backend.auth`，按提示输入两次密码。将输出的整行 `LEGATO_PASSWORD_HASH=...` 写入本机 `.env`，再设置 `LEGATO_PUBLIC_ORIGIN=https://你的域名`。保留 `LEGATO_COOKIE_SECURE=1`，对外只发布 HTTPS 网站入口。不要把密码、哈希或 `.env` 提交到 Git。
+
+重启 API 和 Web 服务后，未登录的访问者须先输入密码才能浏览曲库、播放媒体、上传和转谱。生产环境使用 `web/serve-prod.mjs`，API 端口仅供内网使用。Docker Compose 需重新创建容器。手动启动 API 时请加载 `.env`，例如 `python -m uvicorn backend.app:app --env-file .env --host 127.0.0.1 --port 8780`。只有在本机 HTTP 调试时才将 `LEGATO_COOKIE_SECURE` 设为 `0`，并清空公网地址。
+
+浏览器可保存此站点的密码。服务端在数据目录的 `access.sqlite` 中保留登录凭证的摘要，重启后继续有效，没有定时过期。每次打开网页都会刷新 HttpOnly Cookie，浏览器仍可能清除或限制它。使用“设置 → 退出登录”撤销当前设备的凭证。重新生成密码哈希并重启 API 可撤销所有设备的凭证。清空 `LEGATO_PASSWORD_HASH` 并重启可恢复开放访问。
+
 ## Modal 按需转谱
 
 在项目根目录运行 `python -m deploy.setup_modal --smoke` 可准备模型、部署服务，并用 16 秒合成音频检验云端推理。脚本验证成功后会把地址和按需模式写入本机 `.env`。首次安装、模型来源、CPU 主机接入和停用方法见 [Modal 部署说明](deploy/Modal.md)。

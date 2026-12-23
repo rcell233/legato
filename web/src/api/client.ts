@@ -42,6 +42,10 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
     },
   })
   if (!res.ok) {
+    if (res.status === 401 && res.headers.get('X-Legato-Auth') === 'required') {
+      const next = location.pathname + location.search + location.hash
+      location.replace('/api/auth/login?next=' + encodeURIComponent(next))
+    }
     let detail: unknown
     let msg = `${res.status} ${res.statusText}`
     try {
