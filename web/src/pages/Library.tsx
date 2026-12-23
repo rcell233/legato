@@ -1166,7 +1166,7 @@ export default function Library() {
                         <Star size={15} fill={starred ? 'currentColor' : 'none'} />
                       </button>
                       <span className="cell-song">
-                        <Cover seed={x.file || x.id} hue={x.hue} size={42} title={x.title} coverUrl={x.coverUrl} radius={9} />
+                        <Cover queued seed={x.file || x.id} hue={x.hue} size={42} title={x.title} coverUrl={x.coverUrl} radius={9} />
                         <span style={{ minWidth: 0 }}>
                           <span className="title ellipsis">
                             {x.title}
@@ -1264,7 +1264,7 @@ export default function Library() {
                   return (
                     <div key={x.id} className="tile" onClick={() => openSong(x)}>
                       <div className="tile-cover">
-                        <Cover seed={x.file || x.id} hue={x.hue} size="100%" title={x.title} coverUrl={x.coverUrl} radius={16} />
+                        <Cover queued seed={x.file || x.id} hue={x.hue} size="100%" title={x.title} coverUrl={x.coverUrl} radius={16} />
                         <button
                           className={`tile-star ${starred ? 'on' : ''}`}
                           title={starred ? '移出我的练曲' : '加入我的练曲'}

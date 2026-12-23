@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { MelodySource } from '../api/types'
 import { hash } from '../lib/util'
 
@@ -23,20 +23,70 @@ function resolveCoverUrl(coverUrl: string, size: number | string): string {
   return `${pathname}${qs ? `?${qs}` : ''}${hashPart}`
 }
 
-export function Cover({ seed, hue, size = 56, title, radius = 12, coverUrl }: { seed: string; hue: number; size?: number | string; title?: string; radius?: number; coverUrl?: string | null }) {
+// Native lazy loading can request dozens of covers on every filter change.
+// Leave connections available for the next library query on slower links.
+const waitingCovers = new Map<HTMLImageElement, string>()
+const loadingCovers = new Set<HTMLImageElement>()
+
+function loadVisibleCovers() {
+  for (const [image, url] of waitingCovers) {
+    if (loadingCovers.size >= 3) break
+    waitingCovers.delete(image)
+    if (!image.isConnected) continue
+    loadingCovers.add(image)
+    image.src = url
+  }
+}
+
+function releaseCover(image: HTMLImageElement) {
+  waitingCovers.delete(image)
+  if (loadingCovers.delete(image)) loadVisibleCovers()
+}
+
+function observeCover(image: HTMLImageElement, url: string) {
+  const observer = new IntersectionObserver(([entry]) => {
+    if (!image.isConnected || image.hasAttribute('src')) return
+    if (!entry.isIntersecting) {
+      waitingCovers.delete(image)
+      return
+    }
+    waitingCovers.set(image, url)
+    loadVisibleCovers()
+  }, { rootMargin: '120px' })
+  observer.observe(image)
+  return () => {
+    observer.disconnect()
+    releaseCover(image)
+    image.removeAttribute('src')
+  }
+}
+
+export function Cover({ seed, hue, size = 56, title, radius = 12, coverUrl, queued = false }: { seed: string; hue: number; size?: number | string; title?: string; radius?: number; coverUrl?: string | null; queued?: boolean }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
+  const ref = useRef<HTMLImageElement>(null)
   const resolvedUrl = coverUrl ? resolveCoverUrl(coverUrl, size) : null
+  const deferred = queued && typeof IntersectionObserver !== 'undefined'
+  useEffect(() => {
+    if (deferred && ref.current && resolvedUrl && failedSrc !== resolvedUrl) {
+      return observeCover(ref.current, resolvedUrl)
+    }
+  }, [deferred, resolvedUrl, failedSrc])
   if (resolvedUrl && failedSrc !== resolvedUrl) {
     return (
       <img
-        src={resolvedUrl}
-        alt={title || ''}
+        ref={ref}
+        src={deferred ? undefined : resolvedUrl}
+        alt={deferred ? '' : title || ''}
         width={typeof size === 'number' ? size : undefined}
         height={typeof size === 'number' ? size : undefined}
-        loading="lazy"
+        loading={deferred ? 'eager' : 'lazy'}
         decoding="async"
         fetchPriority="low"
-        onError={() => setFailedSrc(resolvedUrl)}
+        onLoad={deferred ? (e) => releaseCover(e.currentTarget) : undefined}
+        onError={(e) => {
+          if (deferred) releaseCover(e.currentTarget)
+          setFailedSrc(resolvedUrl)
+        }}
         style={{
           width: size,
           height: size,
