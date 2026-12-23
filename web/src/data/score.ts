@@ -228,7 +228,8 @@ export function prepareScore(
     const tick = Number.isFinite(seg.tick) ? seg.tick : 0
     const s = Math.round(tick / 120)
     const bar = Math.round(s / ticksPerBar)
-    parsedKeySegs.push({ bar, tick, s, key: seg.key })
+    // Generated scores already supply the relative major. Do not shift minor signatures twice.
+    parsedKeySegs.push({ bar, tick, s, key: seg.major || seg.key })
   }
   parsedKeySegs.sort((a, b) => a.bar - b.bar)
   const dedupedKeySegs: KeySegment[] = []

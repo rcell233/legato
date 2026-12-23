@@ -2,7 +2,7 @@
 
 export type SongStatus = 'ready' | 'processing' | 'queued' | 'failed' | 'cancelled'
 export type RawSongStatus = 'queued' | 'processing' | 'score_ready' | 'full_ready' | 'failed' | 'cancelled'
-export type MelodySource = 'vocal' | 'inst' | 'mixed'
+export type MelodySource = 'vocal' | 'inst' | 'mixed' | 'unknown'
 export type Stage = 'intro' | 'sectional' | 'through' | 'tempo' | 'full' | 'mastered'
 
 export interface ProgressSummaryDTO {
@@ -73,6 +73,7 @@ export interface SongsListParams {
   status?: string
   source?: string
   trackFilter?: string
+  keyPcs?: string
   genre?: string
   maxDiff?: number
   maxBpm?: number
@@ -208,7 +209,7 @@ export interface ScoreModelDTO {
   sections: SectionDTO[]
   tracks?: TrackDTO[]
   lyrics?: LyricLineDTO[]
-  keySegments?: { tick: number; key: string }[]
+  keySegments?: { tick: number; key: string; major?: string }[]
   meterSegments?: { tick: number; meter: [number, number] }[]
 }
 

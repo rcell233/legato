@@ -237,9 +237,9 @@ def list_segments(
     # Melody source filter
     src_norm = (source or "all").strip().lower()
     if src_norm == "vocal":
-        where_clauses.append("COALESCE(seg.melody_source, 'mixed') != 'inst'")
+        where_clauses.append("seg.melody_source IN ('vocal', 'mixed')")
     elif src_norm == "inst":
-        where_clauses.append("COALESCE(seg.melody_source, 'mixed') != 'vocal'")
+        where_clauses.append("seg.melody_source = 'inst' AND seg.note_count > 0")
 
     # BPM & difficulty range filters
     where_clauses.append("ROUND(COALESCE(NULLIF(seg.bpm_median, 0), NULLIF(s.bpm, 0), 120)) BETWEEN ? AND ?")

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import type { MelodySource } from '../api/types'
 import { hash } from '../lib/util'
 
 function resolveCoverUrl(coverUrl: string, size: number | string): string {
@@ -169,9 +170,10 @@ export function MasteryTag({ m }: { m: 'new' | 'learning' | 'mastered' }) {
   return <span className="tag">未练习</span>
 }
 
-export function SourceTag({ m }: { m: 'vocal' | 'inst' | 'mixed' }) {
+export function SourceTag({ m }: { m: MelodySource }) {
+  if (m === 'unknown') return <span className="tag">未识别</span>
   if (m === 'vocal') return <span className="tag vocal"><span className="dot" />人声旋律</span>
-  if (m === 'inst') return <span className="tag inst"><span className="dot" />器乐旋律</span>
+  if (m === 'inst') return <span className="tag inst"><span className="dot" />纯器乐</span>
   return (
     <span className="tag" style={{ gap: 6 }}>
       <span className="dot" style={{ color: 'var(--vocal)' }} />

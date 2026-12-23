@@ -24,7 +24,8 @@ import {
 import { api } from '../api/client'
 import { jobsBus, useJobs } from '../api/jobs'
 import type { RepertoireStatus, ScanLibraryResponse, SongCounts, SongDTO } from '../api/types'
-import { presetShortLabel, writtenKey } from '../data/library'
+import { concertKeyPcs, normalizeSignature, presetShortLabel, signatureOptions, writtenKey } from '../data/library'
+import { parseKey } from '../lib/theory'
 import { Cover, DiffMeter, SourceTag } from '../components/ui'
 import { Select } from '../components/Select'
 import { fmtTime } from '../lib/util'
@@ -71,6 +72,7 @@ interface PersistedLibraryState {
   pageSize: PageSize
   q: string
   source: SourceFilter
+  signature: string
   genre: string
   maxDiff: number
   bpm: number
@@ -116,7 +118,7 @@ function loadLocalPrefs(): { pageSize: PageSize; view: ViewMode } {
   }
 }
 
-const RECOGNIZED_QUERY_KEYS = ['page', 'pageSize', 'q', 'source', 'genre', 'diff', 'bpm', 'sort', 'view']
+const RECOGNIZED_QUERY_KEYS = ['page', 'pageSize', 'q', 'source', 'key', 'genre', 'diff', 'bpm', 'sort', 'view']
 
 function parseStateFromSearch(
   sp: URLSearchParams,
@@ -134,6 +136,7 @@ function parseStateFromSearch(
     pageSize: normalizePageSize(rawSize),
     q: sp.get('q') || '',
     source: rawSource === 'vocal' || rawSource === 'inst' ? rawSource : 'all',
+    signature: normalizeSignature(sp.get('key')),
     genre: sp.get('genre') || 'all',
     maxDiff: Number.isFinite(rawDiff) ? Math.min(10, Math.max(1, rawDiff)) : 10,
     bpm: Number.isFinite(rawBpm) ? Math.min(220, Math.max(60, rawBpm)) : 220,
@@ -158,6 +161,7 @@ function readInitialState(search: string): PersistedLibraryState {
         pageSize: normalizePageSize(Number(parsed.pageSize ?? prefs.pageSize)),
         q: typeof parsed.q === 'string' ? parsed.q : '',
         source: parsed.source === 'vocal' || parsed.source === 'inst' ? parsed.source : 'all',
+        signature: normalizeSignature(parsed.signature),
         genre: typeof parsed.genre === 'string' && parsed.genre ? parsed.genre : 'all',
         maxDiff: typeof parsed.maxDiff === 'number' ? Math.min(10, Math.max(1, parsed.maxDiff)) : 10,
         bpm: typeof parsed.bpm === 'number' ? Math.min(220, Math.max(60, parsed.bpm)) : 220,
@@ -177,6 +181,7 @@ function buildSearchParams(st: PersistedLibraryState): URLSearchParams {
   if (st.pageSize !== DEFAULT_PAGE_SIZE) sp.set('pageSize', String(st.pageSize))
   if (st.q.trim()) sp.set('q', st.q.trim())
   if (st.source !== 'all') sp.set('source', st.source)
+  if (st.signature !== 'all') sp.set('key', st.signature)
   if (st.genre !== 'all') sp.set('genre', st.genre)
   if (st.maxDiff < 10) sp.set('diff', String(st.maxDiff))
   if (st.bpm < 220) sp.set('bpm', String(st.bpm))
@@ -238,6 +243,8 @@ export default function Library() {
   const [debouncedQ, setDebouncedQ] = useState<string>(init.q.trim())
   const [view, setView] = useState<ViewMode>(init.view)
   const [source, setSource] = useState<SourceFilter>(init.source)
+  const [signature, setSignature] = useState(init.signature)
+  const keyPcs = useMemo(() => concertKeyPcs(signature, s.instrumentPreset), [signature, s.instrumentPreset])
   const [genre, setGenre] = useState<string>(init.genre)
   const [maxDiffInput, setMaxDiffInput] = useState<number>(init.maxDiff)
   const [maxDiff, setMaxDiff] = useState<number>(init.maxDiff)
@@ -312,6 +319,7 @@ export default function Library() {
     setQInput(next.q)
     setDebouncedQ(next.q.trim())
     setSource(next.source)
+    setSignature(next.signature)
     setGenre(next.genre)
     setMaxDiffInput(next.maxDiff)
     setMaxDiff(next.maxDiff)
@@ -328,6 +336,7 @@ export default function Library() {
       pageSize,
       q: debouncedQ,
       source,
+      signature,
       genre,
       maxDiff,
       bpm,
@@ -346,7 +355,7 @@ export default function Library() {
       pendingTargetSearchRef.current = nextSearch
       setSearchParams(sp, { replace: true })
     }
-  }, [page, pageSize, debouncedQ, source, genre, maxDiff, bpm, sort, view, setSearchParams])
+  }, [page, pageSize, debouncedQ, source, signature, genre, maxDiff, bpm, sort, view, setSearchParams])
 
   const load = useCallback(
     async (silent = false) => {
@@ -376,6 +385,7 @@ export default function Library() {
             status: 'ready',
             source: source !== 'all' ? source : undefined,
             trackFilter: source !== 'all' ? source : undefined,
+            keyPcs: keyPcs?.join(','),
             genre: genre !== 'all' ? genre : undefined,
             maxDiff: maxDiff < 10 ? maxDiff : undefined,
             maxBpm: bpm < 220 ? bpm : undefined,
@@ -451,7 +461,7 @@ export default function Library() {
         }
       }
     },
-    [page, pageSize, debouncedQ, source, genre, maxDiff, bpm, s.allowTranspose, sort],
+    [page, pageSize, debouncedQ, source, keyPcs, genre, maxDiff, bpm, s.allowTranspose, sort],
   )
 
   useEffect(() => {
@@ -529,8 +539,9 @@ export default function Library() {
       ) {
         return false
       }
-      if (source === 'vocal' && x.melody === 'inst') return false
-      if (source === 'inst' && x.melody === 'vocal') return false
+      if (source === 'vocal' && x.melody !== 'vocal' && x.melody !== 'mixed') return false
+      if (source === 'inst' && x.melody !== 'inst') return false
+      if (keyPcs && !keyPcs.includes(parseKey(x.key).tonicPc)) return false
       if (genre !== 'all' && x.genre !== genre) return false
       const d = s.allowTranspose ? x.bestKeyDifficulty || x.difficulty : x.difficulty
       if (maxDiff < 10 && d > maxDiff) return false
@@ -547,7 +558,7 @@ export default function Library() {
       l = [...l].sort((a, b) => (a.artist || '').localeCompare(b.artist || '', 'zh-Hans-CN'))
     }
     return l
-  }, [serverPageMeta, songs, debouncedQ, source, genre, maxDiff, bpm, sort, s.allowTranspose])
+  }, [serverPageMeta, songs, debouncedQ, source, keyPcs, genre, maxDiff, bpm, sort, s.allowTranspose])
 
   const filteredTotal = serverPageMeta?.isPaginated ? serverPageMeta.filteredTotal : clientFilteredList.length
   const totalPages = serverPageMeta?.isPaginated
@@ -581,6 +592,7 @@ export default function Library() {
   const hasActiveFilters =
     Boolean(debouncedQ) ||
     source !== 'all' ||
+    signature !== 'all' ||
     genre !== 'all' ||
     maxDiff < 10 ||
     bpm < 220
@@ -626,6 +638,7 @@ export default function Library() {
     setQInput('')
     setDebouncedQ('')
     setSource('all')
+    setSignature('all')
     setGenre('all')
     setMaxDiffInput(10)
     setMaxDiff(10)
@@ -790,6 +803,7 @@ export default function Library() {
       pageSize,
       q: qInput.trim(),
       source,
+      signature,
       genre,
       maxDiff: maxDiffInput,
       bpm: bpmInput,
@@ -809,7 +823,7 @@ export default function Library() {
     }
     const qs = buildSearchParams(liveSnapshot).toString()
     return qs ? `/library?${qs}` : '/library'
-  }, [page, pageSize, qInput, source, genre, maxDiffInput, bpmInput, sort, view])
+  }, [page, pageSize, qInput, source, signature, genre, maxDiffInput, bpmInput, sort, view])
 
   const openSong = (x: SongDTO) => {
     if (isSongFullyReady(x)) {
@@ -1001,9 +1015,17 @@ export default function Library() {
           }}
           options={[
             { value: 'all', label: '全部' },
-            { value: 'vocal', label: '人声' },
-            { value: 'inst', label: '器乐' },
+            { value: 'vocal', label: '含人声' },
+            { value: 'inst', label: '纯器乐' },
           ]}
+        />
+        <Select
+          label="调性"
+          title={`按当前记谱调（${presetShortLabel(s.instrumentPreset)}）的调号筛选`}
+          value={signature}
+          options={signatureOptions}
+          menuMinWidth={175}
+          onChange={(v) => { setSignature(v); setPage(1) }}
         />
         {genres.length > 0 && (
           <Select
@@ -1097,7 +1119,7 @@ export default function Library() {
           <div className="muted" style={{ fontSize: 13 }}>
             {totalLibraryCount === 0 && !hasActiveFilters
               ? '点击右上角「重新扫描曲库」遍历本地曲库目录，或手动导入音频文件。'
-              : '尝试放宽难度、BPM 上限或清空搜索词。'}
+              : '尝试切换调性、放宽筛选条件或清空搜索词。'}
           </div>
           {totalLibraryCount === 0 && !hasActiveFilters ? (
             <button className="btn primary" onClick={handleScan} disabled={scanning}>
@@ -1258,6 +1280,7 @@ export default function Library() {
                       <div className="sub ellipsis">{x.artist}</div>
                       <div className="row" style={{ gap: 8, marginTop: 8 }}>
                         <DiffMeter value={x.difficulty || 1} width={48} />
+                        <span className="num" title="记谱调">{writtenKey(x, s.instrumentPreset)}</span>
                         <span className="faint num" style={{ fontSize: 11.5 }}>
                           {x.bpm ? `${Math.round(x.bpm)} BPM` : ''}
                         </span>

@@ -371,13 +371,13 @@ def evaluate_song_difficulty(score: dict[str, Any]) -> dict[str, Any]:
         else orig["difficulty"]
     )
 
-    # Determine melody source summary
+    # Library classification is stricter than the dominant-stem heuristic used by the mixer.
     vo = sum(1 for n in melody if int(n.get("tr", 1)) == 0)
     if not melody:
-        mel_source = "inst"
+        mel_source = "unknown"
     elif vo >= len(melody) * 0.9:
         mel_source = "vocal"
-    elif vo <= len(melody) * 0.1:
+    elif vo == 0:
         mel_source = "inst"
     else:
         mel_source = "mixed"

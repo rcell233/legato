@@ -17,7 +17,7 @@ from backend.analysis.melody_match import extract_midi_metadata, render_accompan
 from backend.analysis.mix import STEM_NAMES, find_mix_file, find_stems
 from backend.analysis.pipeline import process_score_stage
 from backend.analysis.quantize import export_musicxml
-from backend.analysis.theory import inst_by_id
+from backend.analysis.theory import inst_by_id, parse_key_name
 from backend.analysis.timemap import TimeMap
 from backend.library import (
     COMPLETE_SONG_SQL_ALIAS_S,
@@ -193,6 +193,7 @@ def list_songs(
     status: str = "all",
     source: str = "all",
     trackFilter: str | None = None,
+    keyPcs: str = Query(default="", pattern=r"^(?:[0-9]|1[01])(?:,(?:[0-9]|1[01])){0,11}$|^$"),
     genre: str = "all",
     maxDiff: int = 10,
     maxBpm: int = 300,
@@ -250,11 +251,18 @@ def list_songs(
     eff_source = (trackFilter if (trackFilter and trackFilter.strip().lower() != "all") else source) or "all"
     eff_source = eff_source.strip().lower()
     if eff_source == "vocal":
-        where_clauses.append("s.melody_source != 'inst'")
+        where_clauses.append("s.melody_source IN ('vocal', 'mixed')")
     elif eff_source in ("inst", "instrumental"):
-        where_clauses.append("s.melody_source != 'vocal'")
+        where_clauses.append("s.melody_source = 'inst'")
     elif eff_source == "mixed":
         where_clauses.append("s.melody_source = 'mixed'")
+
+    # The client converts its displayed signature to matching concert pitch
+    # classes. Apply before COUNT and LIMIT so the entire library is filtered.
+    if keyPcs:
+        pcs = [int(pc) for pc in keyPcs.split(",")]
+        where_clauses.append(f"signature_pc(s.key_name) IN ({','.join('?' for _ in pcs)})")
+        params.extend(pcs)
 
     if genre and genre != "all":
         where_clauses.append("s.genre = ?")
@@ -315,6 +323,9 @@ def list_songs(
     with db.connect() as conn:
         conn.create_function("py_lower", 1, _py_lower, deterministic=True)
         conn.create_function("py_days_ago", 1, _py_days_ago, deterministic=True)
+        if keyPcs:
+            conn.create_function("signature_pc", 1, lambda name: parse_key_name((name or "").strip())[1],
+                                 deterministic=True)
 
         counts = get_song_counts(conn)
         genres = [

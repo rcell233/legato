@@ -804,6 +804,46 @@ class BackendTestSuite(unittest.TestCase):
         self.assertEqual(offline_res["requeuedFailed"], 1)
         self.assertEqual(offline_res["queued"], 1)
 
+    def test_signature_filter_and_source_intersection_before_pagination(self) -> None:
+        keys = ["G", "E minor", "G", "Bb", "F#", "C", "Am"]
+        now = int(time.time())
+        with db.connect(config.db_path(self.data_dir)) as conn:
+            for i, name in enumerate(keys):
+                sid = f"signaturecase{i}"
+                conn.execute(
+                    """INSERT INTO song(id,rel_path,audio_path,file_name,ext,title,key_name,melody_source,
+                       status,has_score,has_mix,has_midi,created_at,updated_at)
+                       VALUES(?,?,?,?, 'mp3',?,?,?,'full_ready',1,1,1,?,?)""",
+                    (sid, sid, sid, sid, sid, name, "mixed" if i == 1 else "inst", now, now),
+                )
+
+        url = "/api/songs?q=signaturecase&status=ready&pageSize=1&sort=title"
+        result = self.client.get(url + "&page=2&keyPcs=7&source=inst").json()
+        self.assertEqual(result["filteredTotal"], 2)
+        self.assertEqual(result["songs"][0]["id"], "signaturecase2")
+        self.assertEqual(self.client.get(url + "&page=1&keyPcs=7&trackFilter=vocal").json()["filteredTotal"], 1)
+        self.assertEqual(self.client.get(url + "&page=1&keyPcs=10,6").json()["filteredTotal"], 2)
+        self.assertEqual(self.client.get(url + "&page=1&keyPcs=0").json()["filteredTotal"], 2)
+        self.assertEqual(self.client.get(url + "&keyPcs=12").status_code, 422)
+
+    def test_one_vocal_note_excludes_instrumental_and_upgrades_old_labels(self) -> None:
+        from backend.analysis.difficulty import evaluate_song_difficulty
+        score_path = config.song_dir("omens-of-love", self.data_dir) / "derived" / "score.json"
+        score = json.loads(score_path.read_text(encoding="utf-8"))
+        for note in score["melody"]:
+            note["tr"] = 1
+        self.assertEqual(evaluate_song_difficulty(score)["melodySource"], "inst")
+        score["melody"][0]["tr"] = 0
+        self.assertEqual(evaluate_song_difficulty(score)["melodySource"], "mixed")
+        with db.connect(config.db_path(self.data_dir)) as conn:
+            conn.execute("UPDATE song SET melody_source='inst'")
+            conn.execute("UPDATE segment SET melody_source='mixed'")
+        db.init_db(config.db_path(self.data_dir))
+        self.assertEqual(self.client.get("/api/songs?source=inst").json()["songs"], [])
+        self.assertEqual(self.client.get("/api/songs?source=vocal").json()["songs"][0]["melody"], "mixed")
+        self.assertEqual(self.client.get("/api/segments?source=inst").json()["segments"], [])
+        self.assertTrue(self.client.get("/api/segments?source=vocal").json()["segments"])
+
     def test_songs_server_pagination_filters_and_backward_compat(self) -> None:
         now = int(time.time())
         genres_cycle = ("Jazz", "Anime / J-Pop", "C-Pop", "Fusion")
@@ -906,7 +946,7 @@ class BackendTestSuite(unittest.TestCase):
         r_vocal = self.client.get("/api/songs?page=1&pageSize=50&trackFilter=vocal").json()
         self.assertTrue(all(s["melody"] != "inst" for s in r_vocal["songs"]))
         r_inst = self.client.get("/api/songs?page=1&pageSize=50&trackFilter=inst").json()
-        self.assertTrue(all(s["melody"] != "vocal" for s in r_inst["songs"]))
+        self.assertTrue(all(s["melody"] == "inst" for s in r_inst["songs"]))
 
         # 5. Recent sort puts newly practiced song #1 on page 1
         self.client.post(

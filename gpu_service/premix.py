@@ -50,7 +50,8 @@ def program_to_stem(program: int, is_drum: bool, name: str = "") -> str:
 def detect_melody_source(sheetsage_data: Mapping[str, Any] | None) -> str:
     """Classify dominant melody source as 'vocal', 'inst', or 'mixed'.
 
-    Matches backend/analysis/difficulty.py:375-383 and accepts both raw sheetsage.json
+    This threshold controls stem selection. The library separately requires
+    zero vocal notes for its instrumental filter. Accepts both raw sheetsage.json
     note keys ('track') and quantized score.json keys ('tr').
     Track 0 = vocal melody; non-zero = instrumental melody.
     """

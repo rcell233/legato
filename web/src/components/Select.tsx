@@ -57,6 +57,10 @@ export function Select({
     if (open) place()
   }, [open, place])
 
+  useLayoutEffect(() => {
+    if (open && pos) menu.current?.children[active]?.scrollIntoView({ block: 'nearest' })
+  }, [open, pos, active])
+
   useEffect(() => {
     if (!open) return
     const down = (e: PointerEvent) => {

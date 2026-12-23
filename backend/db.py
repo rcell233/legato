@@ -431,6 +431,16 @@ def init_db(path: Path | None = None) -> Path:
             _migrate_schema(conn)
         conn.executescript(SCHEMA_SQL)
         _migrate_schema(conn)
+        # Legacy song labels allowed up to 10% vocal notes. The existing section
+        # and phrase labels already record even a single vocal note.
+        conn.execute(
+            """
+            UPDATE song SET melody_source = 'mixed'
+            WHERE has_score = 1 AND melody_source = 'inst'
+              AND EXISTS (SELECT 1 FROM segment WHERE song_id = song.id
+                          AND melody_source IN ('vocal', 'mixed'))
+            """
+        )
         now = int(time.time())
         # Seed default settings if absent
         existing = conn.execute("SELECT key FROM settings").fetchall()

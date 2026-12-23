@@ -810,7 +810,7 @@ export default function Segments() {
           <div className="fp-group">
             <div className="fp-title">旋律来源</div>
             <div className="seg full">
-              {([['all', '全部'], ['vocal', '人声'], ['inst', '器乐']] as const).map(([k, l]) => (
+              {([['all', '全部'], ['vocal', '含人声'], ['inst', '纯器乐']] as const).map(([k, l]) => (
                 <button
                   key={k}
                   type="button"
@@ -998,9 +998,9 @@ export default function Segments() {
                               {g.song?.artist || ''}
                             </div>
                           </div>
-                          <span className={`tag ${g.source === 'vocal' ? 'vocal' : 'inst'}`}>
+                          <span className={`tag ${g.source === 'inst' ? 'inst' : 'vocal'}`}>
                             <span className="dot" />
-                            {g.source === 'vocal' ? '人声' : g.source === 'mixed' ? '混合' : '器乐'}
+                            {g.source === 'vocal' ? '人声' : g.source === 'mixed' ? '混合' : '纯器乐'}
                           </span>
                         </div>
 
@@ -1031,7 +1031,7 @@ export default function Segments() {
                             notes={g.previewNotes}
                             width={300}
                             height={36}
-                            color={g.source === 'vocal' ? 'var(--vocal)' : 'var(--inst)'}
+                            color={g.source === 'inst' ? 'var(--inst)' : 'var(--vocal)'}
                           />
                         )}
 
