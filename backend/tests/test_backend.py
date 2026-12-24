@@ -322,6 +322,42 @@ class BackendTestSuite(unittest.TestCase):
         self.assertEqual(rt.status_code, 200)
         self.assertIsNotNone(rt.json()["continuePractice"])
 
+    def test_microphone_input_is_scored_independently_of_playback_and_manual_logs(self) -> None:
+        payload = {
+            "songId": "omens-of-love", "durationSec": 60, "barStart": 0, "barEnd": 4,
+            "tempoPct": 90, "source": "midi", "instrument": "alto_eb", "completed": True,
+            "stats": {"inputKind": "mic", "acousticInstrument": "alto", "readingOctave": -12},
+            "notes": [{"noteId": "m0001", "bar": 0, "beatPos": 0.0,
+                       "expectedPitch": 60, "playedPitch": 60, "result": "hit", "deltaMs": 5}],
+        }
+        scored = self.client.post("/api/sessions", json=payload)
+        self.assertEqual(scored.status_code, 200)
+        sid = scored.json()["sessionId"]
+        row = self.client.get(f"/api/sessions/{sid}").json()["session"]
+        self.assertEqual(row["source"], "midi")
+        self.assertEqual(row["inputKind"], "mic")
+        self.assertEqual(row["acousticInstrument"], "alto")
+        self.assertEqual(row["readingOctave"], -12)
+        self.assertFalse(row["isAcoustic"])
+        self.assertEqual(row["accuracy"], 100)
+        latest = self.client.get("/api/sessions").json()["sessions"][0]
+        self.assertEqual(latest["inputKind"], "mic")
+        self.assertEqual(latest["acousticInstrument"], "alto")
+        log = self.client.get("/api/repertoire/omens-of-love").json()["logs"][0]
+        self.assertEqual(log["inputKind"], "mic")
+        wrong = {**payload["notes"][0], "playedPitch": 59, "result": "wrong"}
+        miss = self.client.post("/api/sessions", json={**payload, "notes": [wrong]}).json()
+        pair = self.client.get(f"/api/sessions/{miss['sessionId']}").json()["pitchConfusions"][0]
+        self.assertEqual((pair["expectedMidi"], pair["playedMidi"]), (60, 59))
+        self.assertEqual((pair["expected"], pair["played"]), ("C4", "B3"))
+        old = self.client.post("/api/sessions", json={**payload, "stats": {}}).json()
+        self.assertNotIn("inputKind", self.client.get(f"/api/sessions/{old['sessionId']}").json()["session"])
+        manual = self.client.post("/api/sessions", json={**payload, "isAcoustic": True, "notes": []}).json()
+        row = self.client.get(f"/api/sessions/{manual['sessionId']}").json()["session"]
+        self.assertEqual(row["inputKind"], "manual")
+        self.assertNotIn("acousticInstrument", row)
+        self.assertIsNone(row["accuracy"])
+
     def test_settings_devices_prioritize_and_ws(self) -> None:
         rs = self.client.put("/api/settings", json={"latencyMs": 42, "theme": "light"})
         self.assertEqual(rs.status_code, 200)

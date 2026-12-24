@@ -46,6 +46,7 @@ export interface ScorePageProps {
   keyChanges?: Array<{ bar: number; fifths: number }>
   loop: { a: number; b: number } | null
   allowOctaveError?: boolean
+  octaveTolerantInstrumental?: boolean
   onBarClick?: (bar: number, shift: boolean) => void
   onLoopSelect?: (barA: number, barB: number) => void
   size?: 's' | 'm' | 'l'
@@ -334,6 +335,7 @@ const ScorePage = forwardRef<ScoreHandle, ScorePageProps>(function ScorePage(
     keyChanges,
     loop,
     allowOctaveError = false,
+    octaveTolerantInstrumental = true,
     onBarClick,
     onLoopSelect,
     size = 'm',
@@ -658,6 +660,7 @@ const ScorePage = forwardRef<ScoreHandle, ScorePageProps>(function ScorePage(
     keyChanges,
     loop,
     allowOctaveError,
+    octaveTolerantInstrumental,
     getGeometry: () => {
       const L = layoutRef.current
       if (!L || !L.anchors.length || !L.systems.length) return null

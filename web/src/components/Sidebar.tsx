@@ -5,7 +5,10 @@ import { useJobs } from '../api/jobs'
 import { Cover } from './ui'
 
 export default function Sidebar() {
-  const { s, set, summary, refreshSummary } = useSettings()
+  const { s, set, summary, refreshSummary, input, micLive } = useSettings()
+  const connected = input.mode === 'mic' ? micLive : input.mode === 'midi' && !!summary.midiConnectedName
+  const inputLabel = input.mode === 'mic' ? micLive ? '麦克风拾音中' : '麦克风未开启'
+    : input.mode === 'listen' ? '仅听谱' : summary.midiConnectedName || '未连接 MIDI'
   const { pathname, search } = useLocation()
   const nav = useNavigate()
   const jobs = useJobs((event) => {
@@ -55,7 +58,7 @@ export default function Sidebar() {
           <span>练曲</span>
           {summary.repertoireCount > 0 && <span className="badge num">{summary.repertoireCount}</span>}
         </NavLink>
-        <NavLink to="/tasks" className={`nav-item ${isRouteActive('/tasks') ? 'active' : ''}`}>
+        <NavLink to="/tasks" title="任务中心" className={`nav-item ${isRouteActive('/tasks') ? 'active' : ''}`}>
           <ListChecks size={17} strokeWidth={1.7} />
           <span>任务中心</span>
           {queued > 0 && <span className="badge num">{queued}</span>}
@@ -90,7 +93,7 @@ export default function Sidebar() {
         >
           <Gauge size={17} strokeWidth={1.7} />
           <span>延迟校准</span>
-          <span className="badge num">{s.latencyMs}ms</span>
+          {input.mode !== 'listen' && <span className="badge num">{input.mode === 'mic' ? input.calibrated ? input.micLatencyMs + 'ms' : '待校准' : s.latencyMs + 'ms'}</span>}
         </NavLink>
         <NavLink
           to="/settings"
@@ -106,16 +109,17 @@ export default function Sidebar() {
             <span
               className="dot"
               style={{
-                color: summary.midiConnectedName ? 'var(--good)' : 'var(--text-3)',
-                animation: summary.midiConnectedName ? 'pulse 2s infinite' : undefined,
+                color: connected ? 'var(--good)' : 'var(--text-3)',
+                animation: connected ? 'pulse 2s infinite' : undefined,
               }}
             />
             <span className="ellipsis" style={{ fontSize: 12 }}>
-              {summary.midiConnectedName ? summary.midiConnectedName : '未连接 MIDI'}
+              {inputLabel}
             </span>
           </div>
           <button
             className="btn ghost sm theme-toggle-btn"
+            aria-label="切换明暗主题"
             onClick={() => set({ theme: s.theme === 'dark' ? 'light' : 'dark' })}
           >
             {s.theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}

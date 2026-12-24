@@ -78,9 +78,9 @@ export const INSTRUMENT_PRESETS: InstrumentPreset[] = [
   {
     id: 'soprano_bb',
     name: '高音萨克斯 B♭',
-    short: '高音 B♭',
+    short: 'B♭ (+2)',
     badge: 'B♭ · 高音',
-    description: 'B♭ 移调记谱（高音萨克斯 / 小号，+2 半音）',
+    description: '高音萨克斯、B♭ 单簧管和小号，记谱 +2 半音',
     writtenTranspose: 2,
     transpose: 2,
     defaultSoftTranspose: -2,

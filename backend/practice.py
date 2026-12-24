@@ -17,6 +17,26 @@ STAGE_ORDER = ["intro", "sectional", "through", "tempo", "full", "mastered"]
 NOTE_NAMES = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"]
 
 
+def _input_summary(row: dict[str, Any]) -> dict[str, Any]:
+    """Playback source and performance input are independent. Old scores have no input tag."""
+    if row.get("is_acoustic"):
+        return {"inputKind": "manual"}
+    try:
+        stats = json.loads(row.get("stats_json") or "{}")
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(stats, dict) or stats.get("inputKind") not in ("mic", "midi", "keyboard"):
+        return {}
+    result = {"inputKind": stats["inputKind"]}
+    if result["inputKind"] == "mic":
+        name = stats.get("acousticInstrument")
+        if name in ("concert", "alto", "tenor", "soprano", "harmonica", "flute", "clarinet", "trumpet", "oboe"):
+            result["acousticInstrument"] = name
+        if stats.get("readingOctave") in (-12, 0, 12):
+            result["readingOctave"] = stats["readingOctave"]
+    return result
+
+
 def _midi_name(midi: int) -> str:
     return f"{NOTE_NAMES[midi % 12]}{midi // 12 - 1}"
 
@@ -657,6 +677,7 @@ def list_sessions(
                 "mode": d["mode"],
                 "completed": bool(d["completed"]),
                 "isAcoustic": bool(d.get("is_acoustic") or 0),
+                **_input_summary(d),
                 "accuracy": acc,
                 "hit": int(d["hit"]),
                 "early": int(d["early"]),
@@ -902,7 +923,7 @@ def get_song_progress(
             running_max = max(running_max, int(s["tempo_pct"]))
         history.append({"daysAgo": _days_ago(int(s["ended_at"]), now), "tempo": max(50, running_max)})
 
-    # Timeline logs (include both MIDI and acoustic sessions)
+    # Include both scored performances and manual check-ins.
     logs: list[dict[str, Any]] = []
     for s in sessions[:20]:
         s_acc = round(float(s["accuracy"])) if s["accuracy"] is not None else None
@@ -918,6 +939,7 @@ def get_song_progress(
                 "keyOffset": int(s["key_offset"]),
                 "acc": s_acc,
                 "isAcoustic": is_ac,
+                **_input_summary(s),
                 "guide": int(s["guide_volume"]),
                 "memory": not bool(s["score_visible"]),
                 "record": (
@@ -1069,7 +1091,7 @@ def get_repertoire(db_file: Path | None = None) -> dict[str, Any]:
             acc_hint = (
                 f"上次准确率 {round(float(ls['accuracy']))}%"
                 if ls["accuracy"] is not None
-                else "上次声学打卡练习"
+                else "上次手动打卡"
             )
             continue_item = {
                 "song": prog["song"],
@@ -1225,15 +1247,17 @@ def get_session_report(session_id: str, db_file: Path | None = None) -> dict[str
     for (exp_p, play_p), cnt in sorted(conf_counts.items(), key=lambda kv: -kv[1])[:5]:
         diff = play_p - exp_p
         if abs(diff) == 12:
-            why = "八度偏差（检查 EWI 八度滚轮）"
+            why = "相差一个八度，请检查读谱八度和实际发音音区"
         elif abs(diff) == 1:
             why = "半音偏差，注意调号升降记号"
         else:
-            why = "指法过渡偏差，建议慢速分解练习"
+            why = "建议减速，逐个检查换音和指法"
         confusions.append(
             {
                 "expected": _midi_name(exp_p),
                 "played": _midi_name(play_p),
+                "expectedMidi": exp_p,
+                "playedMidi": play_p,
                 "count": cnt,
                 "reason": why,
             }
@@ -1285,6 +1309,7 @@ def get_session_report(session_id: str, db_file: Path | None = None) -> dict[str
             "scoreVisible": bool(ses["score_visible"]),
             "completed": bool(ses["completed"]),
             "isAcoustic": bool(ses.get("is_acoustic") or 0),
+            **_input_summary(ses),
             "accuracy": round(float(ses["accuracy"]), 1) if ses["accuracy"] is not None else None,
             "hit": ses["hit"],
             "early": ses["early"],
@@ -1394,7 +1419,7 @@ def get_today(db_file: Path | None = None) -> dict[str, Any]:
                 else (
                     f"上次准确率 {round(float(last_ses['accuracy']))}%"
                     if last_ses["accuracy"] is not None
-                    else "上次声学打卡练习"
+                    else "上次手动打卡"
                 ),
                 "latestSessionId": last_ses["id"],
             }

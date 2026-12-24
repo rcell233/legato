@@ -63,6 +63,7 @@ import {
   type JudgeSessionPayload,
   type JudgeStats,
   type MidiAccessStatus,
+  type MidiInputEvent,
   type PracticeMode,
 } from '../midi'
 import { keyAtBar, prepareScore, resolveWrittenKeyChanges, type PreparedScore } from '../data/score'
@@ -80,6 +81,10 @@ import {
 import { midiName, parseKey, prettyKey, transposeKey } from '../lib/theory'
 import { fmtTime } from '../lib/util'
 import { useSettings } from '../state'
+import { AcousticSelect, InputSwitch, MicBadge, MicPanel } from '../components/InputPanel'
+import { acousticById, notationText, type RecordedInput } from '../input/preferences'
+import { micPerformanceTime, micSourceTime } from '../input/clock'
+import { useMicrophone } from '../input/useMicrophone'
 
 interface SongMidiTrackPref {
   programOverride?: number | null
@@ -150,6 +155,7 @@ interface SavedToast {
 
 interface AcousticPrompt {
   durationSec: number
+  manual?: boolean
 }
 
 export default function Practice() {
@@ -317,7 +323,11 @@ function SongWorkspaceInner({
   initProgressOpen: boolean
   onRefreshSong: () => Promise<SongDetailDTO | null>
 }) {
-  const { s: settings, set: setSettings, setSongOctave, refreshSummary, setMidiConnectedName } = useSettings()
+  const { s: settings, set: setSettings, setSongOctave, refreshSummary, setMidiConnectedName, input, setInput } = useSettings()
+  const usingMic = input.mode === 'mic'
+  const usingMidi = input.mode === 'midi'
+  const allowOctaveError = usingMic ? input.allowOctaveError : settings.allowOctaveError
+  const acoustic = usingMic ? acousticById(input.instrument) : undefined
   const nav = useNavigate()
   const loc = useLocation()
 
@@ -351,20 +361,29 @@ function SongWorkspaceInner({
   }, [song, hasBothTracks, melodyFilter])
 
   const pitches = useMemo(() => activeSong.melody.map((m) => m.p), [activeSong.melody])
-  const preset = useMemo(() => presetById(settings.instrumentPreset), [settings.instrumentPreset])
+  const preset = useMemo(() => {
+    const p = presetById(settings.instrumentPreset)
+    return acoustic ? { ...p, name: acoustic.name, short: notationText(p.id), low: acoustic.low, high: acoustic.high } : p
+  }, [settings.instrumentPreset, acoustic])
 
   const [transpose, setTranspose] = useState(0)
   const octaveSuggestion = useMemo(
     () => suggestReadingOctave(pitches, preset, transpose),
     [pitches, preset, transpose],
   )
-  const [readingOctave, setReadingOctave] = useState<-12 | 0 | 12>(() => {
-    const saved = settings.perSongOctave?.[detail.id]
-    if (saved === -12 || saved === 0 || saved === 12) return saved
-    return octaveSuggestion.octave
-  })
+  const savedOctave = settings.perSongOctave?.[detail.id]
+  const defaultOctave = useMemo(() => suggestReadingOctave(pitches, preset).octave, [pitches, preset])
 
-  // Written notation shift = preset writtenTranspose + readingOctave + songTranspose
+  // For physical instruments, the octave written on the page changes the
+  // sounding target. It never shifts the backing track.
+  const octaveKey = input.instrument + ':' + detail.id
+  const saved = usingMic ? input.octaves[octaveKey] : savedOctave
+  const readingOctave = saved === -12 || saved === 0 || saved === 12 ? saved : defaultOctave
+  const judgeTranspose = transpose + (usingMic ? readingOctave : 0)
+  const chooseOctave = (oct: -12 | 0 | 12) => {
+    if (usingMic) setInput({ octaves: { ...input.octaves, [octaveKey]: oct } })
+    else setSongOctave(detail.id, oct)
+  }
   const semis = preset.writtenTranspose + readingOctave + transpose
   const writtenKey = transposeKey(parseKey(song.key || 'C Major'), preset.writtenTranspose + transpose)
   const writtenKeyChanges = useMemo(
@@ -505,6 +524,16 @@ function SongWorkspaceInner({
   const midiRef = useRef<MidiInputManager | null>(null)
   const monitorRef = useRef<MonitorSynth | null>(null)
   const judgeRef = useRef<NoteJudge | null>(null)
+  const performRef = useRef<((ev: MidiInputEvent) => void) | null>(null)
+  const inputIdentity = {
+    kind: (usingMic ? 'mic' : kbTest ? 'keyboard' : 'midi') as RecordedInput,
+    acousticInstrument: acoustic?.id,
+    octave: usingMic ? readingOctave : 0,
+    preset: preset.id,
+  }
+  const identityRef = useRef(inputIdentity)
+  identityRef.current = inputIdentity
+  const takeInputRef = useRef(inputIdentity)
 
   const loopCountRef = useRef(1)
   const sessionStartRef = useRef<number>(Date.now())
@@ -628,8 +657,8 @@ function SongWorkspaceInner({
         barEnd,
         sectionLabel,
         tempoPct: Math.round(take.rate * 100),
-        keyOffset: take.transpose,
-        instrument: preset.id,
+        keyOffset: take.transpose - takeInputRef.current.octave,
+        instrument: takeInputRef.current.preset,
         source: source === 'midi' || source === 'midi_backing' ? 'midi' : source,
         mode: take.mode,
         strictness: take.strictness,
@@ -648,6 +677,9 @@ function SongWorkspaceInner({
         meanDevMs: Math.round(currentStats.meanDeviationMs * 10) / 10,
         stdDevMs: Math.round(currentStats.stdDeviationMs * 10) / 10,
         stats: {
+          inputKind: takeInputRef.current.kind,
+          acousticInstrument: takeInputRef.current.acousticInstrument,
+          readingOctave: takeInputRef.current.octave,
           loops: loopCountRef.current,
           extra: currentStats.extra,
           userPlayedNotes: currentStats.userPlayedNotes,
@@ -711,9 +743,66 @@ function SongWorkspaceInner({
   const commitBestTakeRef = useRef(commitBestTakeIfViable)
   commitBestTakeRef.current = commitBestTakeIfViable
 
+  const clearActiveInput = useCallback(() => {
+    const pitch = liveRollRef.current.pitch
+    if (pitch != null) {
+      judgeRef.current?.onNoteOff({ type: 'noteoff', pitch, rawPitch: pitch, channel: 1,
+        performanceTime: performance.now(), sourceTime: tRef.current, durationSec: 0 })
+    }
+    liveRollRef.current = { pitch: null, lastPitch: null, active: false, breath: 0, releasePerfMs: 0 }
+    breath.current = 0
+    scoreRef.current?.setLivePitch(null)
+    if (showRollRef.current) rollRef.current?.draw(tRef.current)
+  }, [])
+
+  const finishInput = useCallback(() => {
+    const judge = judgeRef.current
+    if (!judge) return
+    clearActiveInput()
+    if (judge.getStats().userPlayedNotes > 0 && engineRef.current?.isPlayingFast()) {
+      // Begin a fresh listening interval, excluding time already covered by a scored take.
+      playStartWallRef.current = Date.now()
+    }
+    void commitBestTakeRef.current({ completed: false, beacon: document.hidden })
+    judge.reset(true)
+    judge.setEnabled(false)
+    judge.seekTo(tRef.current)
+    lastSavedTakeRef.current = null
+    loopCountRef.current = 1
+    scoreRef.current?.clearMarks()
+    setWaitingPitch(null)
+    setMode(prev => prev === 'wait' ? 'follow' : prev)
+    engineRef.current?.resumeFromWait()
+    syncUserNotes()
+  }, [clearActiveInput, syncUserNotes])
+
+  const microphone = useMicrophone(() => engineRef.current!.getContext(), (edge, ctx) => {
+    const engine = engineRef.current
+    if (!engine || !usingMic || activeTab !== 'score') return
+    const common = {
+      pitch: edge.pitch, rawPitch: edge.pitch, channel: 1,
+      performanceTime: micPerformanceTime(edge.time, ctx),
+      sourceTime: micSourceTime(edge.time, engine.getClockSnapshot(), input.micLatencyMs),
+    }
+    performRef.current?.(edge.type === 'noteon'
+      ? { ...common, type: 'noteon', velocity: edge.level }
+      : { ...common, type: 'noteoff', durationSec: 0 })
+  }, finishInput, detail.id + ':' + activeTab)
+  const mic = microphone.mic
+  const inputId = usingMic ? 'mic:' + input.instrument + ':' + readingOctave : usingMidi && kbTest ? 'keyboard' : input.mode
+  const priorInput = useRef(inputId)
+  useEffect(() => {
+    if (inputId !== priorInput.current) {
+      priorInput.current = inputId
+      mic.reset()
+      finishInput()
+    }
+    if (!usingMidi) setKbTest(false)
+  }, [inputId, usingMidi, mic, finishInput])
+
   const saveAcousticCheckIn = useCallback(
     async (durationSecOverride?: number) => {
-      const dur = Math.max(15, Math.round(durationSecOverride ?? acousticPlaySecRef.current ?? 60))
+      const dur = Math.max(1, Math.round(durationSecOverride ?? acousticPlaySecRef.current))
       const lr = activeLoopRef.current
       const body: CreateSessionPayload = {
         songId: detail.id,
@@ -733,6 +822,7 @@ function SongWorkspaceInner({
         completed: true,
         accuracy: null,
         isAcoustic: true,
+        stats: { inputKind: 'manual' },
         hit: 0,
         early: 0,
         late: 0,
@@ -746,6 +836,7 @@ function SongWorkspaceInner({
       }
       setAcousticPrompt(null)
       acousticPlaySecRef.current = 0
+      if (playStartWallRef.current != null) playStartWallRef.current = Date.now()
       try {
         const res = await api.createSession(body)
         if (res.progress) setProgress(res.progress)
@@ -801,26 +892,22 @@ function SongWorkspaceInner({
     [detail.id, refreshSummary, setDetail],
   )
 
-  // Initialize ONE AudioEngine, MidiInputManager, MonitorSynth, NoteJudge for this song
+  // Keep playback independent of switching microphone, MIDI, and listening.
   useEffect(() => {
     const engine = new AudioEngine()
-    const midi = new MidiInputManager(() => engine.getContext(), () => engine.getClockSnapshot())
-    const mon = new MonitorSynth(() => engine.getContext())
     const judge = new NoteJudge(expectedNotes, {
       enabled: false, // Strictly Standby on entry! Zero misses when listening!
       strictness: settings.strictness,
       mode: 'follow',
       songTranspose: 0,
       rate,
-      allowOctaveError: settings.allowOctaveError,
-      octaveTolerantInstrumental: true,
+      allowOctaveError,
+      octaveTolerantInstrumental: !usingMic,
       ticksPerBar,
       loopRange: null,
     })
 
     engineRef.current = engine
-    midiRef.current = midi
-    monitorRef.current = mon
     judgeRef.current = judge
 
     // Enforce honest default audio mixer gains (leadStem = 0 pure backing, synthGuide = 0 OFF everywhere!)
@@ -838,13 +925,7 @@ function SongWorkspaceInner({
     }
 
     const unsubEngine = engine.subscribe((st) => setEngineState(st))
-    const unsubMidiStatus = midi.subscribeStatus((st) => {
-      setMidiStatus(st)
-      setMidiConnectedName(st.devices[0]?.name ?? null)
-    })
-    const unsubMon = mon.connectMidiInput(midi)
-
-    const unsubMidiEv = midi.onEvent((ev) => {
+    performRef.current = (ev) => {
       if (ev.type === 'breath') {
         breath.current = ev.value
         if (breathEl.current) breathEl.current.style.setProperty('--b', String(ev.value))
@@ -872,7 +953,9 @@ function SongWorkspaceInner({
         }
         scoreRef.current?.setLivePitch({ pitch: ev.pitch, breath: bVal })
 
-        if (engine.isPlayingFast() || engine.isCountingInFast()) {
+        if (engine.isPlayingFast() || (engine.isCountingInFast() && identityRef.current.kind !== 'mic')) {
+          playStartWallRef.current = null
+          takeInputRef.current = identityRef.current
           if (judge.isStandby()) {
             sessionStartRef.current = Date.now()
           }
@@ -926,7 +1009,7 @@ function SongWorkspaceInner({
           releaseRafRef.current = requestAnimationFrame(fadeStep)
         }
       }
-    })
+    }
 
     const unsubWait = judge.onWaitResolved(() => {
       setWaitingPitch(null)
@@ -934,6 +1017,10 @@ function SongWorkspaceInner({
     })
 
     const unsubLoop = engine.onLoopRestart(() => {
+      if (mic.getStatus().phase === 'live') {
+        clearActiveInput()
+        mic.reset()
+      }
       loopCountRef.current += 1
       judge.snapshotBestTake()
       judge.resetLoopMarks(true)
@@ -943,11 +1030,9 @@ function SongWorkspaceInner({
     })
 
     const unsubEnded = engine.onEnded(() => {
-      // ONLY save when viable take exists! 0 MIDI produces ZERO modal & ZERO DB write!
+      // Only save viable takes, never passive listening.
       commitBestTakeRef.current({ completed: true })
     })
-
-    midi.requestAccess().catch(() => {})
 
     const media = detail.mediaUrls ?? { original: `/media/${encodeURIComponent(detail.id)}/original` }
     engine
@@ -987,14 +1072,10 @@ function SongWorkspaceInner({
       if (acousticPromptTimerRef.current != null) window.clearTimeout(acousticPromptTimerRef.current)
       if (releaseRafRef.current != null) cancelAnimationFrame(releaseRafRef.current)
       unsubEngine()
-      unsubMidiStatus()
-      unsubMon()
-      unsubMidiEv()
+      performRef.current = null
       unsubWait()
       unsubLoop()
       unsubEnded()
-      mon.dispose()
-      midi.dispose()
       engine.dispose()
       engineRef.current = null
       midiRef.current = null
@@ -1004,6 +1085,34 @@ function SongWorkspaceInner({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detail.id])
 
+  useEffect(() => {
+    const engine = engineRef.current
+    if (!usingMidi || !engine) return
+    const inputCtx = engine.getContext()
+    const midi = new MidiInputManager(() => inputCtx, () => engine.getClockSnapshot())
+    const mon = new MonitorSynth(() => inputCtx)
+    midiRef.current = midi
+    monitorRef.current = mon
+    const status = midi.subscribeStatus(st => {
+      setMidiStatus(st)
+      setMidiConnectedName(st.devices[0]?.name ?? null)
+    })
+    const monitor = mon.connectMidiInput(midi)
+    const events = midi.onEvent(ev => {
+      if (identityRef.current.kind === 'keyboard' && !('fromKeyboard' in ev && ev.fromKeyboard)) return
+      if (identityRef.current.kind !== 'mic') performRef.current?.(ev)
+    })
+    void midi.reconnect()
+    return () => {
+      status()
+      monitor()
+      events()
+      mon.dispose()
+      midi.dispose()
+      midiRef.current = monitorRef.current = null
+      setMidiStatus(null)
+    }
+  }, [detail.id, usingMidi, setMidiConnectedName])
   // Keep NoteJudge synced when user toggles 人声 | 全部 | 器乐
   const melodyFilterSyncedRef = useRef(false)
   useEffect(() => {
@@ -1053,8 +1162,8 @@ function SongWorkspaceInner({
 
   useEffect(() => {
     engineRef.current?.setTranspose(transpose)
-    judgeRef.current?.setConfig({ songTranspose: transpose })
-  }, [transpose])
+    judgeRef.current?.setConfig({ songTranspose: judgeTranspose })
+  }, [transpose, judgeTranspose])
 
   useEffect(() => {
     engineRef.current?.setBackingGain(backingVol / 100)
@@ -1124,17 +1233,17 @@ function SongWorkspaceInner({
     judgeRef.current?.setConfig({
       mode,
       strictness: settings.strictness,
-      allowOctaveError: settings.allowOctaveError,
-      octaveTolerantInstrumental: true,
+      allowOctaveError,
+      octaveTolerantInstrumental: !usingMic,
     })
-    if (mode === 'wait') {
+    if (mode === 'wait' && (usingMidi || microphone.live)) {
       judgeRef.current?.setEnabled(true)
       setStats((prev) => (prev.enabled ? prev : judgeRef.current?.getStats() ?? prev))
     } else {
       setWaitingPitch(null)
       engineRef.current?.resumeFromWait()
     }
-  }, [mode, settings.strictness, settings.allowOctaveError])
+  }, [mode, settings.strictness, allowOctaveError, usingMidi, usingMic, microphone.live])
 
   // Sync MIDI & MonitorSynth (hardware EWI handles its own transposition; 0 software MIDI pitch offset)
   useEffect(() => {
@@ -1150,29 +1259,33 @@ function SongWorkspaceInner({
       latencyMs: settings.latencyMs || 0,
       monophonicLegato: true,
     })
-  }, [settings.device, settings.breathCC, settings.latencyMs])
+  }, [usingMidi, settings.device, settings.breathCC, settings.latencyMs, midiStatus?.devices.length])
 
   useEffect(() => {
     monitorRef.current?.setEnabled(settings.monitorSynth)
     monitorRef.current?.setPatch(settings.monitorPatch)
     monitorRef.current?.setVolume(monitorVol / 100)
-  }, [settings.monitorSynth, settings.monitorPatch, monitorVol])
+  }, [usingMidi, settings.monitorSynth, settings.monitorPatch, monitorVol])
 
   useEffect(() => {
-    midiRef.current?.setKeyboardInput(kbTest, 4)
-    if (kbTest) {
-      judgeRef.current?.setEnabled(true)
-      setStats((prev) => (prev.enabled ? prev : judgeRef.current?.getStats() ?? prev))
-    }
-  }, [kbTest])
+    midiRef.current?.setKeyboardInput(usingMidi && kbTest, 4)
+  }, [usingMidi, kbTest])
 
-  // Track pause > 3s auto-save for viable MIDI take & >= 60s acoustic check-in pill
+  // Save viable assessed takes after pausing. Listening can be logged manually.
   const isPlaying = Boolean(engineState?.playing || engineState?.waiting)
   const isPlayingOrCounting = Boolean(engineState?.playing || engineState?.waiting || engineState?.countingIn)
 
   useEffect(() => {
+    // Discard tuning and count-in samples on the actual playback boundary.
+    if (mic.getStatus().phase === 'live') {
+      clearActiveInput()
+      mic.reset()
+    }
+  }, [isPlaying, mic, clearActiveInput])
+
+  useEffect(() => {
     if (isPlaying) {
-      playStartWallRef.current = Date.now()
+      playStartWallRef.current = judgeRef.current?.getStats().userPlayedNotes ? null : Date.now()
       if (pauseSaveTimerRef.current != null) {
         window.clearTimeout(pauseSaveTimerRef.current)
         pauseSaveTimerRef.current = null
@@ -1184,14 +1297,14 @@ function SongWorkspaceInner({
       acousticPlaySecRef.current += (Date.now() - playStartWallRef.current) / 1000
       playStartWallRef.current = null
     }
-    // 1) If viable MIDI take exists, auto-save after 3s pause
     const judge = judgeRef.current
+    judge?.notifyPaused()
     if (judge && judge.isEnabled()) {
       pauseSaveTimerRef.current = window.setTimeout(() => {
         commitBestTakeRef.current({ completed: false })
       }, 3000)
     }
-    // 2) If starred repertoire song played >= 60s with 0 MIDI notes, show gentle 5s acoustic check-in pill
+    // Offer manual time tracking only when no notes have been played.
     if (detail.inRepertoire && (!judge || judge.getStats().userPlayedNotes === 0) && acousticPlaySecRef.current >= 60) {
       const dur = Math.round(acousticPlaySecRef.current)
       acousticPlaySecRef.current = 0
@@ -1258,7 +1371,9 @@ function SongWorkspaceInner({
         const t = engine.getPresentationTime()
         tRef.current = t
         if (judge && judge.isEnabled()) {
-          const adv = judge.advance(t)
+          // Allow for attack confirmation and input latency before expiring a note.
+          const delay = usingMic && mode !== 'wait' ? (input.micLatencyMs + 65) * rate / 1000 : 0
+          const adv = judge.advance(t - delay)
           if (adv.newlyJudged.length > 0) {
             for (const r of adv.newlyJudged) {
               scoreRef.current?.mark(r.noteId, r.verdict)
@@ -1276,7 +1391,7 @@ function SongWorkspaceInner({
     }
     raf = requestAnimationFrame(tickLoop)
     return () => cancelAnimationFrame(raf)
-  }, [isPlaying, paint, syncUserNotes, transpose])
+  }, [isPlaying, paint, syncUserNotes, transpose, input.micLatencyMs, usingMic, mode, rate])
 
   const count = engineState?.countInBeat ?? null
   const caps = engineState?.capabilities
@@ -1300,6 +1415,8 @@ function SongWorkspaceInner({
   }, [countIn, stats.userPlayedNotes])
 
   const resetJudgements = useCallback(() => {
+    clearActiveInput()
+    mic.reset()
     judgeRef.current?.reset(true)
     judgeRef.current?.seekTo(tRef.current)
     userNotes.current = judgeRef.current?.getUserNotes() ?? []
@@ -1310,10 +1427,14 @@ function SongWorkspaceInner({
     loopCountRef.current = 1
     lastSavedTakeRef.current = null
     sessionStartRef.current = Date.now()
-  }, [])
+  }, [mic, clearActiveInput])
 
   const seekTime = useCallback(
     (sec: number) => {
+      if (mic.getStatus().phase === 'live') {
+        clearActiveInput()
+        mic.reset()
+      }
       const clamped = Math.max(0, Math.min(song.duration, sec))
       tRef.current = clamped
       engineRef.current?.seek(clamped)
@@ -1325,7 +1446,7 @@ function SongWorkspaceInner({
       setWaitingPitch(null)
       paint(clamped)
     },
-    [paint, song.duration, syncUserNotes],
+    [paint, song.duration, syncUserNotes, mic, clearActiveInput],
   )
 
   const seekBar = useCallback(
@@ -1791,7 +1912,8 @@ function SongWorkspaceInner({
     midiStatus?.devices.find((d) => d.id === midiStatus.activeDeviceId)?.name ??
     midiStatus?.devices[0]?.name ??
     null
-  const midiActive = Boolean(connectedMidiName || kbTest)
+  const midiActive = usingMidi && Boolean(connectedMidiName || kbTest)
+  const hasInput = usingMic ? microphone.live : midiActive
   const audioTracks =
     engineState?.tracks ??
     song.tracks.map((t) => ({
@@ -2099,8 +2221,8 @@ function SongWorkspaceInner({
                   <div style={{ fontWeight: 600, fontSize: 13 }}>{preset.name}</div>
                   <div className="faint" style={{ fontSize: 11.5 }}>
                     {preset.writtenTranspose !== 0
-                      ? `移调记谱 +${preset.writtenTranspose} 半音 · 切歌永不自动切换`
-                      : '实音 C 调记谱 · 切歌永不自动切换'}
+                      ? `移调记谱 +${preset.writtenTranspose} 半音 · 切歌时保持不变`
+                      : '实音 C 调记谱 · 切歌时保持不变'}
                   </div>
                 </div>
                 <Link to="/settings" className="btn ghost sm" style={{ height: 26, fontSize: 11.5 }}>
@@ -2109,6 +2231,7 @@ function SongWorkspaceInner({
               </div>
 
               <div className="ws-pop-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+                {usingMic ? <AcousticSelect /> : <>
                 <div style={{ fontSize: 12.5, fontWeight: 500 }}>记谱调性</div>
                 <div className="seg full">
                   {INSTRUMENT_PRESETS.map((p) => (
@@ -2126,7 +2249,7 @@ function SongWorkspaceInner({
                       {p.short}
                     </button>
                   ))}
-                </div>
+                </div></>}
                 {writtenKeyChanges.length > 1 && (
                   <div className="faint" style={{ fontSize: 11.5, lineHeight: 1.45, marginTop: 2 }}>
                     中途转调：{writtenKeyChanges.map((k) => prettyKey(k.name)).join(' → ')}
@@ -2136,9 +2259,9 @@ function SongWorkspaceInner({
 
               <div className="ws-pop-row">
                 <div>
-                  <div style={{ fontSize: 12.5, fontWeight: 500 }}>读谱八度（仅移谱面，不动伴奏）</div>
+                  <div style={{ fontSize: 12.5, fontWeight: 500 }}>读谱八度（{usingMic ? '按谱吹奏，伴奏不变' : '仅调整谱面'}）</div>
                   <div className="faint" style={{ fontSize: 11 }}>
-                    已按本曲 5%–95% 核心音域推荐 {octaveSuggestion.octave === 12 ? '+8va' : octaveSuggestion.octave === -12 ? '−8va' : '原八度'}，按曲记忆
+                    根据主要音域推荐 {octaveSuggestion.octave === 12 ? '+8va' : octaveSuggestion.octave === -12 ? '−8va' : '原八度'}，按曲记忆
                   </div>
                 </div>
                 <div className="seg">
@@ -2146,10 +2269,7 @@ function SongWorkspaceInner({
                     <button
                       key={oct}
                       className={readingOctave === oct ? 'on' : ''}
-                      onClick={() => {
-                        setReadingOctave(oct)
-                        setSongOctave(detail.id, oct)
-                      }}
+                      onClick={() => chooseOctave(oct)}
                     >
                       {oct === -12 ? '−8va' : oct === 12 ? '+8va' : '原'}
                     </button>
@@ -2157,21 +2277,21 @@ function SongWorkspaceInner({
                 </div>
               </div>
 
-              <div className="ws-pop-row">
+              {input.mode !== 'listen' && <div className="ws-pop-row">
                 <div>
-                  <div style={{ fontSize: 12.5, fontWeight: 500 }}>AI 器乐八度宽容判分</div>
+                  <div style={{ fontSize: 12.5, fontWeight: 500 }}>八度宽容判分</div>
                   <div className="faint" style={{ fontSize: 11 }}>
-                    ±12 半音同音名按柔和命中计分，化解 AI 转谱偶发八度跳变
+                    允许相差八度的同名音，减轻转谱偏差的影响
                   </div>
                 </div>
                 <button
-                  className={`switch ${settings.allowOctaveError ? 'on' : ''}`}
-                  onClick={() => setSettings({ allowOctaveError: !settings.allowOctaveError })}
+                  className={`switch ${allowOctaveError ? 'on' : ''}`}
+                  onClick={() => (usingMic ? setInput : setSettings)({ allowOctaveError: !allowOctaveError })}
                   aria-label="切换八度宽容判分"
                 >
                   <i />
                 </button>
-              </div>
+              </div>}
             </div>
           )}
         </div>
@@ -2204,7 +2324,7 @@ function SongWorkspaceInner({
 
         <span className="spacer" />
 
-        {/* Right Actions: Star, Progress Drawer, Compact MIDI Status Dot */}
+        {/* Right Actions: Star, Progress Drawer, Performance Input */}
         <div className="ws-top-right">
           <button
             className={`ws-top-btn ${detail.inRepertoire ? 'starred' : ''}`}
@@ -2234,42 +2354,42 @@ function SongWorkspaceInner({
             <button
               className={`ws-midi-dot-btn ${openPopover === 'device' ? 'on' : ''}`}
               onClick={() => setOpenPopover((cur) => (cur === 'device' ? null : 'device'))}
-              title={
-                connectedMidiName
-                  ? `MIDI 已连接：${connectedMidiName}（点击设置设备与练习模式）`
-                  : kbTest
-                    ? '键盘测试输入已开启（点击设置）'
-                    : midiStatus?.insecureContextBlocked
-                      ? '局域网 HTTP 受限：Web MIDI 需 HTTPS 或 localhost'
-                      : '设备与练习模式（当前听谱）'
-              }
+              aria-label="演奏输入与练习模式"
+              aria-expanded={openPopover === 'device'}
+              title={usingMic ? microphone.live ? '麦克风拾音中 · 记谱音与音分' : '点击开启麦克风，戴耳机练习'
+                : midiActive ? connectedMidiName || '键盘测试输入' : '连接乐器 · 选择麦克风或 MIDI'}
             >
-              <span
-                className="dot"
-                style={{
-                  color: midiActive ? 'var(--good)' : midiStatus?.insecureContextBlocked ? 'var(--warn)' : 'var(--text-3)',
-                }}
-              />
-              <span className="ws-midi-label">{connectedMidiName ? 'MIDI' : kbTest ? '键盘' : '听谱'}</span>
+              <span className="dot" style={{ color: hasInput ? 'var(--good)' : usingMic && microphone.status.phase === 'error' ? 'var(--warn)' : 'var(--text-3)' }} />
+              {usingMic && microphone.live
+                ? <MicBadge mic={mic} shift={preset.writtenTranspose} fifths={activeWrittenKey.fifths} />
+                : <span className="ws-midi-label">{usingMic ? '麦克风未开' : input.mode === 'listen' ? '仅听谱' : kbTest ? '键盘' : connectedMidiName ? 'MIDI' : '演奏输入'}</span>}
             </button>
 
             {openPopover === 'device' && (
-              <div className="ws-popover ws-popover-top ws-popover-right ws-device-pop card">
+              <div className="ws-popover ws-popover-top ws-popover-right ws-device-pop ws-input-pop card">
                 <div className="ws-audio-head">
                   <span className="ws-audio-title">
-                    <Wind size={14} />设备与练习模式
+                    <Wind size={14} />演奏输入与练习模式
                   </span>
                   <Link to="/settings" className="btn ghost sm" style={{ height: 24, fontSize: 11.5 }} onClick={() => setOpenPopover(null)}>
-                    MIDI 设置
+                    输入设置
                   </Link>
                 </div>
-
-                <div className="breath" ref={breathEl} style={{ marginBottom: 12 }}>
+                <InputSwitch />
+                {usingMic && (activeTab === 'score' ? <>
+                  <MicPanel control={microphone} compact fifths={activeWrittenKey.fifths} />
+                  <Link className="mic-cal-link" to="/calibration">
+                    <span>麦克风延迟校准</span>
+                    <span>{input.calibrated ? input.micLatencyMs + ' ms' : '待校准'} ›</span>
+                  </Link>
+                </> : <p className="mic-help">切回「乐谱」后可开启拾音。查看转谱时麦克风保持关闭。</p>)}
+                {input.mode === 'listen' && <p className="mic-help">仅听谱时不接收演奏信号，也不自动评分。</p>}
+                {usingMidi && <div className="breath" ref={breathEl} style={{ marginBottom: 12 }}>
                   <div className="row" style={{ justifyContent: 'space-between', fontSize: 11.5, marginBottom: 5 }}>
                     <span className="row" style={{ gap: 6, minWidth: 0 }}>
                       <span className="dot" style={{ color: midiActive ? 'var(--good)' : midiStatus?.insecureContextBlocked ? 'var(--warn)' : 'var(--text-3)' }} />
                       <span className="ellipsis" style={{ maxWidth: 180 }}>
-                        {connectedMidiName || (kbTest ? '键盘测试输入' : '未连接 MIDI（听谱模式）')}
+                        {kbTest ? '键盘测试输入' : connectedMidiName || 'MIDI 未连接'}
                       </span>
                     </span>
                     <Link
@@ -2291,20 +2411,25 @@ function SongWorkspaceInner({
                       </Link>
                     </div>
                   )}
-                </div>
+                  {!midiActive && !midiStatus?.insecureContextBlocked && (
+                    <button className="btn sm ghost" onClick={() => midiRef.current?.requestAccess()}>连接 MIDI</button>
+                  )}
+                  {midiStatus?.error && !midiStatus.insecureContextBlocked && <div className="mic-alert">{midiStatus.error}</div>}
+                </div>}
 
-                <div className="row" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
+                {input.mode !== 'listen' && <div className="row" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
                   <span style={{ fontSize: 12.5, fontWeight: 500 }}>练习模式</span>
                   <div className="seg">
                     {([['follow', '跟奏'], ['wait', '等待'], ['rhythm', '节奏']] as const).map(([k, l]) => (
-                      <button key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{l}</button>
+                      <button key={k} className={mode === k ? 'on' : ''} disabled={k === 'wait' && !hasInput}
+                        title={k === 'wait' && !hasInput ? '请先开启麦克风或连接演奏设备' : undefined} onClick={() => setMode(k)}>{l}</button>
                     ))}
                   </div>
-                </div>
+                </div>}
 
-                <div style={{ marginBottom: 12 }}>
+                {usingMidi && <div style={{ marginBottom: 12 }}>
                   <Fader
-                    label="我的乐器监听"
+                    label="MIDI 乐器监听"
                     value={monitorVol}
                     onChange={setMonitorVol}
                     disabled={!midiActive || !settings.monitorSynth}
@@ -2326,12 +2451,12 @@ function SongWorkspaceInner({
                         : undefined
                     }
                   />
-                </div>
+                </div>}
 
                 <div className="divider" style={{ margin: '10px 0' }} />
 
                 <div className="row" style={{ gap: 8 }}>
-                  <button
+                  {usingMidi && <button
                     className={`btn sm ${kbTest ? 'primary' : ''}`}
                     style={{ flex: 1, justifyContent: 'center' }}
                     onClick={async () => {
@@ -2340,21 +2465,25 @@ function SongWorkspaceInner({
                     }}
                   >
                     <Keyboard size={13} />{kbTest ? '关闭键盘测试' : '键盘测试输入'}
-                  </button>
-                  <button
+                  </button>}
+                  {!microphone.live && stats.userPlayedNotes === 0 && <button
                     className="btn sm"
                     style={{ flex: 1, justifyContent: 'center' }}
                     onClick={() => {
                       setOpenPopover(null)
-                      saveAcousticCheckIn(Math.max(60, Math.round(acousticPlaySecRef.current || 120)))
+                      const start = playStartWallRef.current
+                      const seconds = acousticPlaySecRef.current + (start != null ? (Date.now() - start) / 1000 : 0)
+                      if (acousticPromptTimerRef.current != null) window.clearTimeout(acousticPromptTimerRef.current)
+                      setSavedToast(null)
+                      setAcousticPrompt({ durationSec: Math.round(seconds) || 120, manual: true })
                     }}
-                    title="纯声学乐器无 MIDI 连接时手动记录一次练习"
+                    title="手动记录练习时长，不参与评分"
                   >
-                    <Sparkles size={13} />记一笔纯吹练习
-                  </button>
+                    <Sparkles size={13} />手动打卡 · 只记时长
+                  </button>}
                 </div>
 
-                {kbTest && (
+                {usingMidi && kbTest && (
                   <div className="kb-hint">
                     白键 <b>A S D F G H J K</b> · 黑键 <b>W E T Y U</b> · <b>Z / X</b> 升降八度
                   </div>
@@ -2518,7 +2647,7 @@ function SongWorkspaceInner({
             )}
 
             <div className="score-card ws-score-card">
-              {/* Top-center compact non-intrusive Live MIDI Feedback Strip (NEVER opens 312px sidebar!) */}
+              {/* Live feedback for the selected performance input */}
               {showLiveFeedback && (
                 <div className="ws-live-pill">
                   <span className="dot" style={{ color: 'var(--good)' }} />
@@ -2596,11 +2725,12 @@ function SongWorkspaceInner({
                   ref={scoreRef}
                   song={activeSong}
                   semis={semis}
-                  songTranspose={transpose}
+                  songTranspose={judgeTranspose}
                   fifths={openingFifths}
                   keyChanges={writtenKeyChanges}
                   loop={activeLoop}
-                  allowOctaveError={settings.allowOctaveError}
+                  allowOctaveError={allowOctaveError}
+                  octaveTolerantInstrumental={!usingMic}
                   onBarClick={onBarClick}
                   onLoopSelect={onLoopSelect}
                   size={sheetSize}
@@ -2610,11 +2740,12 @@ function SongWorkspaceInner({
                   ref={scoreRef}
                   song={activeSong}
                   semis={semis}
-                  songTranspose={transpose}
+                  songTranspose={judgeTranspose}
                   fifths={openingFifths}
                   keyChanges={writtenKeyChanges}
                   loop={activeLoop}
-                  allowOctaveError={settings.allowOctaveError}
+                  allowOctaveError={allowOctaveError}
+                  octaveTolerantInstrumental={!usingMic}
                   onBarClick={onBarClick}
                   onLoopSelect={onLoopSelect}
                 />
@@ -2645,10 +2776,11 @@ function SongWorkspaceInner({
                   song={activeSong}
                   userNotes={userNotes}
                   semis={semis}
-                  songTranspose={transpose}
+                  songTranspose={judgeTranspose}
                   fifths={openingFifths}
                   keyChanges={writtenKeyChanges}
-                  allowOctaveError={settings.allowOctaveError}
+                  allowOctaveError={allowOctaveError}
+                  octaveTolerantInstrumental={!usingMic}
                   liveState={liveRollRef}
                 />
               </div>
@@ -2679,7 +2811,7 @@ function SongWorkspaceInner({
             <Check size={14} style={{ color: 'var(--good)', flexShrink: 0 }} />
             <span>
               {savedToast.isAcoustic
-                ? '已记入本次声学练习'
+                ? '已保存练习时长'
                 : `已记下最佳一遍 ${savedToast.accuracyPct ?? 0}%`}
             </span>
             {!savedToast.isAcoustic && (
@@ -2713,11 +2845,11 @@ function SongWorkspaceInner({
           </div>
         )}
 
-        {/* Gentle 5-second Acoustic Check-In Pill (after >= 60s continuous play on starred song without MIDI) */}
+        {/* Gentle 5-second Acoustic Check-In Pill (after >= 60s continuous play on starred song without input) */}
         {acousticPrompt && !savedToast && (
           <div className="ws-toast card" role="status">
             <Sparkles size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
-            <span>已吹奏 {fmtTime(acousticPrompt.durationSec)}，记入本次声学练习？</span>
+            <span>{acousticPrompt.manual ? '手动打卡' : '已练习'} {fmtTime(acousticPrompt.durationSec)}，只记录时长？</span>
             <button
               className="btn primary sm"
               style={{ height: 26, fontSize: 12 }}
@@ -2730,7 +2862,7 @@ function SongWorkspaceInner({
               style={{ height: 26, fontSize: 12 }}
               onClick={() => setAcousticPrompt(null)}
             >
-              忽略
+              {acousticPrompt.manual ? '取消' : '忽略'}
             </button>
           </div>
         )}

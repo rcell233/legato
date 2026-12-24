@@ -37,6 +37,14 @@ function clamp(v: number, lo: number, hi: number): number {
 const LAN_HTTP_MIDI_MSG = '局域网 HTTP 受限：浏览器仅在 localhost 或 HTTPS 下开放 Web MIDI'
 const UNSUPPORTED_MIDI_MSG = '当前浏览器不支持 Web MIDI API（建议使用 Chrome / Edge 或开启键盘测试输入）'
 
+// Don't prompt visitors for MIDI just for opening the library or selecting a mic.
+export async function canReconnectMidi() {
+  try {
+    const permission = await navigator.permissions.query({ name: 'midi' as PermissionName })
+    return permission.state === 'granted'
+  } catch { return false }
+}
+
 function checkIsSecureContext(): boolean {
   if (typeof window === 'undefined') return true
   if (typeof window.isSecureContext === 'boolean') return window.isSecureContext
@@ -124,6 +132,12 @@ export class MidiInputManager {
 
   setClockProvider(getClock: () => ClockSnapshot): void {
     this.getClock = getClock
+  }
+
+  async reconnect(): Promise<void> {
+    if (!checkIsSecureContext() || typeof navigator.requestMIDIAccess !== 'function' || await canReconnectMidi()) {
+      if (!this.disposed) await this.requestAccess()
+    }
   }
 
   async requestAccess(): Promise<MidiAccessStatus> {

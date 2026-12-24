@@ -25,6 +25,8 @@ import {
   type MidiAccessStatus,
 } from '../midi'
 import { useSettings } from '../state'
+import { InputSwitch, MicPanel } from '../components/InputPanel'
+import { useMicrophone } from '../input/useMicrophone'
 import {
   INSTRUMENT_PRESETS,
   presetById,
@@ -50,7 +52,12 @@ const PATCHES = [
 ]
 
 export default function Settings() {
-  const { s, set, setMidiConnectedName, summary } = useSettings()
+  const { s, set, setMidiConnectedName, summary, input, setInput } = useSettings()
+  const usingMic = input.mode === 'mic'
+  const usingMidi = input.mode === 'midi'
+  const allowOctaveError = usingMic ? input.allowOctaveError : s.allowOctaveError
+  const latency = usingMic ? input.micLatencyMs : s.latencyMs
+  const adjustLatency = (ms: number) => usingMic ? setInput({ micLatencyMs: ms, calibrated: true }) : set({ latencyMs: ms })
   const loc = useLocation()
   const [midiStatus, setMidiStatus] = useState<MidiAccessStatus | null>(null)
   const [breathLevel, setBreathLevel] = useState(0)
@@ -76,7 +83,11 @@ export default function Settings() {
     return ctxRef.current
   }
 
+  const microphone = useMicrophone(ensureAudioCtx)
+  useEffect(() => () => { ctxRef.current?.close().catch(() => {}) }, [])
+
   useEffect(() => {
+    if (!usingMidi) return
     const midi = new MidiInputManager(() => ensureAudioCtx())
     const synth = new MonitorSynth(() => ensureAudioCtx())
     midiRef.current = midi
@@ -91,7 +102,7 @@ export default function Settings() {
     })
     const unsubMon = synth.connectMidiInput(midi)
 
-    midi.requestAccess().catch(() => {})
+    void midi.reconnect()
 
     return () => {
       unsubStatus()
@@ -99,11 +110,11 @@ export default function Settings() {
       unsubMon()
       synth.dispose()
       midi.dispose()
-      ctxRef.current?.close().catch(() => {})
-      ctxRef.current = null
+      synthRef.current = null
+      midiRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [usingMidi])
 
   useEffect(() => {
     const devs = midiRef.current?.getStatus().devices ?? []
@@ -116,15 +127,16 @@ export default function Settings() {
       latencyMs: s.latencyMs,
       monophonicLegato: true,
     })
-  }, [s.device, s.breathCC, s.latencyMs])
+  }, [usingMidi, s.device, s.breathCC, s.latencyMs])
 
   useEffect(() => {
     synthRef.current?.setEnabled(s.monitorSynth)
     synthRef.current?.setPatch(s.monitorPatch)
     synthRef.current?.setVolume(0.7)
-  }, [s.monitorSynth, s.monitorPatch])
+  }, [usingMidi, s.monitorSynth, s.monitorPatch])
 
   useEffect(() => {
+    if (!usingMidi) return
     api
       .listDevices()
       .then((res) => {
@@ -132,7 +144,7 @@ export default function Settings() {
         setProfiles(list)
       })
       .catch(() => {})
-  }, [])
+  }, [usingMidi])
 
   const applyDevicePreset = (name: string) => {
     const p = DEVICE_PRESETS.find((x) => x.name === name)
@@ -192,7 +204,7 @@ export default function Settings() {
         <div>
           <div className="eyebrow">记谱、硬件与偏好</div>
           <h1 className="page-title">设置</h1>
-          <div className="page-sub">选定常用记谱调性后全库统一记谱，切歌永不自动切换；支持按曲微调 ±8va 与电吹管 MIDI 接入。</div>
+          <div className="page-sub">选择演奏输入和记谱方式。原曲、伴奏和 MIDI 播放可在练习页单独切换。</div>
         </div>
         {summary.authEnabled && (
           <form method="post" action="/api/auth/logout">
@@ -201,13 +213,25 @@ export default function Settings() {
         )}
       </div>
 
-      {/* 1. Notation Key Presets (4-Card Symmetrical Grid) */}
+      <section className="set-sec card">
+        <div className="input-head">
+          <h2 className="section-title" style={{ fontSize: 20 }}>演奏输入</h2>
+          <InputSwitch />
+        </div>
+        <p className="muted" style={{ margin: '9px 0 0', fontSize: 13 }}>
+          {usingMic ? '原声乐器请戴耳机练单音。设备和校准只保存在本浏览器，进入练习页后需重新开启拾音。'
+            : usingMidi ? '电吹管和 MIDI 键盘可直接接入。使用萨克斯、口琴或长笛等原声乐器时请选择麦克风。'
+              : '不接收演奏信号，照常听谱、循环和变速。可在练习页手动打卡，只记时长。'}
+        </p>
+        {usingMic && <MicPanel control={microphone} />}
+      </section>
       <Section
         icon={Wind}
-        title="记谱调性"
-        desc="选择你的乐谱记谱调性，所有乐谱统一按此显示；硬件移调由电吹管自身完成，软件不再干预输入音高。"
+        title={usingMic ? '乐谱显示' : '记谱调性'}
+        desc={usingMic ? '记谱随所选乐器切换。曲库和谱面使用同一调号，麦克风按实际发声识别。'
+          : usingMidi ? '全库使用同一记谱调。请在乐器上设置移调，让设备发送实音。' : '全库使用同一记谱调，可在曲谱中单独调整读谱八度。'}
       >
-        <div className="inst-preset-grid">
+        {!usingMic && <div className="inst-preset-grid">
           {INSTRUMENT_PRESETS.map((p) => {
             const active = activePreset.id === p.id
             return (
@@ -231,15 +255,15 @@ export default function Settings() {
               </button>
             )
           })}
-        </div>
+        </div>}
 
-        <Row
-          label="AI 器乐八度宽容判分"
-          hint="开启后，对 ±12 半音同音名按柔和命中计分，化解 AI 转谱在器乐段偶发的八度跳变"
+        {input.mode !== 'listen' && <Row
+          label="八度宽容判分"
+          hint="允许相差八度的同名音，减轻转谱中八度偏差对判分的影响"
         >
-          <Switch on={s.allowOctaveError} onChange={(v) => set({ allowOctaveError: v })} />
-          <span className="faint" style={{ fontSize: 12 }}>{s.allowOctaveError ? '推荐开启' : '严格八度匹配'}</span>
-        </Row>
+          <Switch on={allowOctaveError} onChange={(v) => (usingMic ? setInput : set)({ allowOctaveError: v })} />
+          <span className="faint" style={{ fontSize: 12 }}>{allowOctaveError ? '已开启' : '按目标八度练习'}</span>
+        </Row>}
 
         <Row label="默认乐谱视图" hint="多行谱架适合完整看谱与自然翻页；单行带适合卡点跟奏">
           <div className="seg">
@@ -265,11 +289,10 @@ export default function Settings() {
         </Row>
       </Section>
 
-      {/* 2. Web MIDI & Breath Controller */}
-      <Section
+      {usingMidi && <Section
         icon={Keyboard}
         title="MIDI 输入与监听"
-        desc="自动识别 USB / 蓝牙电吹管与 MIDI 键盘，直接读取设备发出的实际 MIDI 音高。纯声学乐手无需配置，可直接听谱吹奏。"
+        desc="支持 USB 或蓝牙 MIDI 输入。设备没有自带音源时可开启合成器监听。"
       >
         {insecureBlocked && (
           <div className="lan-warn-banner">
@@ -297,7 +320,7 @@ export default function Settings() {
             ))}
           </select>
           <button className="btn sm ghost" onClick={() => midiRef.current?.requestAccess()}>
-            <RefreshCw size={13} />刷新设备
+            <RefreshCw size={13} />{midiStatus?.state === 'granted' ? '刷新设备' : '连接 MIDI'}
           </button>
           <span className="row" style={{ gap: 6, fontSize: 12, color: connected ? 'var(--good)' : insecureBlocked ? 'var(--warn)' : 'var(--text-3)' }}>
             <span className="dot" />
@@ -309,7 +332,7 @@ export default function Settings() {
                   ? 'MIDI 权限被拒绝'
                   : connected
                     ? `已连接 ${devices.length} 台设备`
-                    : '未检测到 MIDI 设备（可在乐谱页混音浮层开键盘测试）'}
+                    : '未连接 MIDI 设备，可在练习页使用键盘测试'}
           </span>
         </Row>
 
@@ -393,17 +416,16 @@ export default function Settings() {
             </div>
           </Row>
         )}
-      </Section>
+      </Section>}
 
-      {/* 3. Latency Calibration & Judging */}
-      <Section
+      {input.mode !== 'listen' && <Section
         icon={Gauge}
         title="延迟校准与判定"
-        desc="支持带预热节拍的引导式校准与实时节拍器验证，精确抵消耳机/声卡与 MIDI 输入延迟。"
+        desc={usingMic ? '戴耳机按拍短吹，再用节拍器验证。更换麦克风或耳机后建议重新校准。' : '跟随预热节拍吹奏，再用节拍器验证 MIDI 输入与耳机的延迟。'}
       >
-        <Row label="当前音频延迟补偿" hint="建议使用专属校准页跟随预热节拍测算，并开节拍器实时验证">
+        <Row label={usingMic ? '麦克风延迟补偿' : 'MIDI 延迟补偿'} hint={usingMic && !input.calibrated ? '当前为初始值，建议先校准' : '可按拍校准或手动微调'}>
           <span className="display num" style={{ fontSize: 24 }}>
-            {s.latencyMs}<span className="faint" style={{ fontSize: 12.5, marginLeft: 4 }}>ms</span>
+            {latency}<span className="faint" style={{ fontSize: 12.5, marginLeft: 4 }}>ms</span>
           </span>
           <Link to="/calibration" className="btn sm primary">
             <Gauge size={13} />前往音频延迟校准页<ArrowRight size={13} />
@@ -411,9 +433,9 @@ export default function Settings() {
         </Row>
         <Row label="手动快速微调">
           <div className="stepper">
-            <button onClick={() => set({ latencyMs: Math.max(0, s.latencyMs - 5) })}>−</button>
-            <span className="num">{s.latencyMs}</span>
-            <button onClick={() => set({ latencyMs: Math.min(400, s.latencyMs + 5) })}>+</button>
+            <button onClick={() => adjustLatency(Math.max(0, latency - 5))}>−</button>
+            <span className="num">{latency}</span>
+            <button onClick={() => adjustLatency(Math.min(400, latency + 5))}>+</button>
           </div>
         </Row>
         <Row label="节奏判定严格度">
@@ -423,34 +445,32 @@ export default function Settings() {
             ))}
           </div>
         </Row>
-      </Section>
-
-      {/* 4. LAN HTTPS Guide */}
+      </Section>}
       <section id="lan-https" className="set-sec card">
         <div className="set-head">
           <span className="set-icon"><ShieldCheck size={16} /></span>
           <div>
             <h2 className="section-title" style={{ fontSize: 20 }}>局域网 HTTPS 安全上下文指引</h2>
             <p className="faint" style={{ margin: '4px 0 0', fontSize: 12.5, maxWidth: 680 }}>
-              浏览器安全策略规定：仅在 <code>http://localhost</code> 或 <code>https://</code> 下才开放 <b>Web MIDI</b> 与 <b>AudioWorklet（原曲无损实时变调）</b>。
+              请使用 <b>HTTPS</b> 或本机 <code>localhost</code>。麦克风、Web MIDI 和原曲变调需要相应的浏览器支持。
             </p>
           </div>
         </div>
         <div className="lan-https-grid">
           <div className="lan-card">
             <div className="row" style={{ gap: 6, fontWeight: 600, fontSize: 13 }}>
-              <Sparkles size={13} style={{ color: 'var(--accent)' }} />方案 A · Chrome 局域网白名单（10 秒生效）
+              <Sparkles size={13} style={{ color: 'var(--accent)' }} />公网访问或本机使用
             </div>
             <p className="faint" style={{ fontSize: 12, margin: '6px 0 0', lineHeight: 1.6 }}>
-              在地址栏打开 <code>chrome://flags/#unsafely-treat-insecure-origin-as-secure</code>，填入本机局域网地址（例如 <code>http://&lt;YOUR_LAN_IP&gt;:5288</code>），改为 Enabled 并重启浏览器即可解锁原曲变调与 Web MIDI。
+              在手机、平板或另一台电脑上请打开已配置的 HTTPS 入口。服务所在电脑可用 localhost 访问。
             </p>
           </div>
           <div className="lan-card">
             <div className="row" style={{ gap: 6, fontWeight: 600, fontSize: 13 }}>
-              <ShieldCheck size={13} style={{ color: 'var(--good)' }} />方案 B · mkcert 本地证书（推荐 iPad 谱架）
+              <ShieldCheck size={13} style={{ color: 'var(--good)' }} />局域网 HTTPS
             </div>
             <p className="faint" style={{ fontSize: 12, margin: '6px 0 0', lineHeight: 1.6 }}>
-              用 <code>mkcert &lt;YOUR_LAN_IP&gt; localhost</code> 生成受信任局域网证书，在 Vite / Caddy 反向代理启用 HTTPS，iPad 安装一次根证书后即可获得完整无损变调与低延迟体验。
+              配置受信任的 HTTPS 站点，并在访问设备上确认浏览器没有证书警告。开启拾音时只向信任的站点授予权限。
             </p>
           </div>
         </div>

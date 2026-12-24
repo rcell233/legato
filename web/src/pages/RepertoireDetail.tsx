@@ -1,3 +1,4 @@
+import { inputLabel } from '../input/preferences'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, Eye, EyeOff, Headphones, Play, Sparkles, Volume2 } from 'lucide-react'
@@ -327,6 +328,7 @@ export default function RepertoireDetail() {
               <span className="tl-main">
                 <span className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
                   <span>{l.range}</span>
+                  {l.inputKind && <span className="tag">{inputLabel(l.inputKind, l.acousticInstrument)}</span>}
                   <span className="faint">·</span>
                   <span className="num">{l.tempo}%</span>
                   <span className="faint">·</span>
@@ -336,8 +338,8 @@ export default function RepertoireDetail() {
                 </span>
                 <span className="faint" style={{ fontSize: 11.5 }}>{l.minutes} 分钟 · 引导 {l.guide}%</span>
               </span>
-              <span className="tl-acc num" style={{ color: l.acc >= 85 ? 'var(--good)' : l.acc >= 70 ? 'var(--accent)' : 'var(--bad)' }}>
-                {Math.round(l.acc)}%
+              <span className="tl-acc num" style={{ color: l.acc == null ? 'var(--text-2)' : l.acc >= 85 ? 'var(--good)' : l.acc >= 70 ? 'var(--accent)' : 'var(--bad)' }}>
+                {l.acc == null ? '—' : Math.round(l.acc) + '%'}
               </span>
               {l.sessionId ? (
                 <Link to={`/report/${encodeURIComponent(String(l.sessionId))}`} className="btn icon sm ghost" title="查看练习报告">

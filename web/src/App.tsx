@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useLayoutEffect, useRef } from 'react'
 import { Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom'
 import Sidebar from './components/Sidebar'
 import Library from './pages/Library'
@@ -44,11 +44,16 @@ function ReportDetailRedirect() {
 export default function App() {
   const loc = useLocation()
   const isWorkspace = loc.pathname.startsWith('/songs/')
+  const devicePage = loc.pathname === '/settings' || loc.pathname === '/calibration'
+  const main = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    if (devicePage && !loc.hash) main.current?.scrollTo(0, 0)
+  }, [loc.pathname, loc.hash, devicePage])
 
   return (
-    <div className={`app ${isWorkspace ? 'workspace-shell' : ''}`}>
+    <div className={`app ${isWorkspace ? 'workspace-shell' : devicePage ? 'device-shell' : ''}`}>
       {!isWorkspace && <Sidebar />}
-      <main className={`main ${isWorkspace ? 'workspace-main' : ''}`}>
+      <main ref={main} className={`main ${isWorkspace ? 'workspace-main' : ''}`}>
         <Suspense fallback={<RouteFallback />}>
           <Routes>
             <Route path="/" element={<Navigate to="/library" replace />} />

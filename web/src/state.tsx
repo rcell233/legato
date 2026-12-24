@@ -1,5 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { api } from './api/client'
+import { acousticById, initialInput, inputKey, readInput, type InputPreferences } from './input/preferences'
+import { canReconnectMidi } from './midi/MidiInputManager'
 import type { ContinuePracticeDTO, SongCounts } from './api/types'
 import {
   DEFAULT_INSTRUMENT_PRESET,
@@ -90,6 +92,10 @@ const DEFAULT_SUMMARY: NavSummary = {
 
 interface SettingsCtx {
   s: Settings
+  input: InputPreferences
+  setInput: (patch: Partial<InputPreferences>) => void
+  micLive: boolean
+  setMicLive: (live: boolean) => void
   set: (p: Partial<Settings>) => void
   setSongOctave: (songId: string, octave: -12 | 0 | 12) => void
   summary: NavSummary
@@ -99,6 +105,10 @@ interface SettingsCtx {
 
 const Ctx = createContext<SettingsCtx>({
   s: DEFAULTS,
+  input: initialInput,
+  setInput: () => {},
+  micLive: false,
+  setMicLive: () => {},
   set: () => {},
   setSongOctave: () => {},
   summary: DEFAULT_SUMMARY,
@@ -122,6 +132,15 @@ function normalizeSettings(raw: Partial<Settings>): Settings {
 }
 
 export function SettingsProvider({ children }: { children: ReactNode }) {
+  // Browser-specific capture preferences never enter the shared settings API.
+  const [input, updateInput] = useState(readInput)
+  const [micLive, setMicLive] = useState(false)
+  const setInput = useCallback((patch: Partial<InputPreferences>) => {
+    updateInput(prev => ({ ...prev, ...patch }))
+  }, [])
+  useEffect(() => {
+    try { localStorage.setItem(inputKey, JSON.stringify(input)) } catch { /* private browsing */ }
+  }, [input])
   const [s, setS] = useState<Settings>(() => {
     try {
       return normalizeSettings(JSON.parse(localStorage.getItem('legato.settings') || '{}'))
@@ -236,6 +255,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 
   // Lightweight Web MIDI presence check for Sidebar indicator
   useEffect(() => {
+    if (input.mode !== 'midi') return
     if (typeof navigator === 'undefined' || !('requestMIDIAccess' in navigator)) return
     if (typeof window !== 'undefined' && !window.isSecureContext) return
     let access: MIDIAccess | null = null
@@ -244,25 +264,30 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       const inputs = Array.from(access.inputs.values()).filter((i) => i.state === 'connected')
       setSummary((prev) => ({ ...prev, midiConnectedName: inputs[0]?.name ?? null }))
     }
-    navigator
-      .requestMIDIAccess({ sysex: false })
+    let cancelled = false
+    canReconnectMidi()
+      .then(ok => ok && !cancelled ? navigator.requestMIDIAccess({ sysex: false }) : null)
       .then((a) => {
+        if (!a || cancelled) return
         access = a
         update()
-        a.onstatechange = update
+        a.addEventListener('statechange', update)
       })
       .catch(() => {})
     return () => {
-      if (access) access.onstatechange = null
+      cancelled = true
+      access?.removeEventListener('statechange', update)
     }
-  }, [])
+  }, [input.mode])
 
   const setMidiConnectedName = useCallback((name: string | null) => {
     setSummary((prev) => ({ ...prev, midiConnectedName: name }))
   }, [])
 
+  const acoustic = input.mode === 'mic' ? acousticById(input.instrument) : undefined
+  const effective = acoustic ? { ...s, instrumentPreset: acoustic.preset, instrument: acoustic.preset } : s
   return (
-    <Ctx.Provider value={{ s, set, setSongOctave, summary, refreshSummary, setMidiConnectedName }}>
+    <Ctx.Provider value={{ s: effective, set, setSongOctave, summary, refreshSummary, setMidiConnectedName, input, setInput, micLive, setMicLive }}>
       {children}
     </Ctx.Provider>
   )

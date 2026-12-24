@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "start": "node serve-prod.mjs",
+    "test:input": "rolldown src/input/pitch.test.ts src/input/clock.test.ts --format esm --dir node_modules/.cache/legato-input && node node_modules/.cache/legato-input/pitch.test.js && node node_modules/.cache/legato-input/clock.test.js",
     "preview": "vite preview"
   },
   "dependencies": {

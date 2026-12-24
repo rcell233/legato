@@ -58,6 +58,7 @@ export interface RollStripProps {
   fifths?: number
   keyChanges?: Array<{ bar: number; fifths: number }>
   allowOctaveError?: boolean
+  octaveTolerantInstrumental?: boolean
   liveState?: React.MutableRefObject<LiveRollInput>
   anchor?: number
 }
@@ -92,6 +93,7 @@ const RollStrip = forwardRef<RollHandle, RollStripProps>(function RollStrip(
     fifths = 0,
     keyChanges,
     allowOctaveError = false,
+    octaveTolerantInstrumental = true,
     liveState,
     anchor = 0.28,
   },
@@ -194,7 +196,7 @@ const RollStrip = forwardRef<RollHandle, RollStripProps>(function RollStrip(
       ro.disconnect()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [song, semis, songTranspose, fifths, keyChanges, allowOctaveError])
+  }, [song, semis, songTranspose, fifths, keyChanges, allowOctaveError, octaveTolerantInstrumental])
 
   function findCompareTarget(melody: MelNote[], t: number): { crossing: MelNote | null; compare: MelNote | null } {
     if (melody.length === 0) return { crossing: null, compare: null }
@@ -361,7 +363,7 @@ const RollStrip = forwardRef<RollHandle, RollStripProps>(function RollStrip(
         const isOct =
           diff !== 0 &&
           diff % 12 === 0 &&
-          (allowOctaveError || (compareTarget.tr === 1 && Math.abs(diff) === 12))
+          (allowOctaveError || (octaveTolerantInstrumental && compareTarget.tr === 1 && Math.abs(diff) === 12))
         if (diff === 0) {
           liveMatchKind = 'match'
           liveDeltaText = '✓'

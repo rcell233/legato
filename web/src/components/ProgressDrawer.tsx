@@ -189,7 +189,7 @@ export default function ProgressDrawer({
             </div>
           ) : (
             <div className="drawer-card faint" style={{ fontSize: 12.5, lineHeight: 1.6 }}>
-              还没有这首歌的有效练习记录。接上电吹管吹奏一段（≥8 音且 ≥10 秒），或点击底栏「混音与设备」里的声学打卡后，这里会立刻呈现逐小节薄弱热力图。
+              从右上角「演奏输入」开启麦克风或连接 MIDI。完成有效练习后可以查看逐小节反馈。手动打卡只记录时长。
             </div>
           )}
 
@@ -230,11 +230,12 @@ export default function ProgressDrawer({
                       onClick={() => setSelectedId(ses.id)}
                     >
                       <span className="ellipsis" style={{ textAlign: 'left' }}>
+                        {ses.inputKind === 'mic' ? '麦克风 · ' : ses.inputKind === 'midi' ? 'MIDI · ' : ''}
                         {ses.sectionLabel || `第 ${(ses.barStart ?? 0) + 1}–${ses.barEnd ?? 1} 小节`}
                       </span>
                       <span className="faint num" style={{ fontSize: 11.5 }}>{ses.tempoPct}%</span>
                       <span className="num" style={{ fontWeight: 600, color: isAcoustic ? 'var(--accent)' : (accPct ?? 0) >= 85 ? 'var(--good)' : 'var(--text)' }}>
-                        {isAcoustic ? '声学' : `${accPct}%`}
+                        {isAcoustic ? '打卡' : `${accPct}%`}
                       </span>
                       <span className="faint num" style={{ fontSize: 11 }}>{fmtTime(ses.durationSec || 0)}</span>
                     </button>

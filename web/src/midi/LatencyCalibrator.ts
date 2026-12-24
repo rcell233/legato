@@ -295,7 +295,7 @@ export class LatencyCalibrator {
         running: false,
         phase: 'done',
         result,
-        error: '未检测到电吹管吹奏或空格拍击，请确认 MIDI 已连接（或使用空格键 / 屏幕按钮跟拍）',
+        error: '未检测到有效起音，请检查输入设备后重新校准。',
       }
     } else {
       const sortedVals = entries.map((e) => e.val).sort((a, b) => a - b)

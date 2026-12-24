@@ -177,6 +177,7 @@ export function computeStaffLivePreview(opts: {
   lineBottom: number
   targetNote: MelNote | null
   allowOctaveError?: boolean
+  octaveTolerantInstrumental?: boolean
 }): ComputedStaffPreview {
   const {
     concertPitch,
@@ -187,6 +188,7 @@ export function computeStaffLivePreview(opts: {
     lineBottom,
     targetNote,
     allowOctaveError = false,
+    octaveTolerantInstrumental = true,
   } = opts
 
   const writtenShift = semis - songTranspose
@@ -255,7 +257,7 @@ export function computeStaffLivePreview(opts: {
   const isOctaveMatch =
     diffSemis !== 0 &&
     diffSemis % 12 === 0 &&
-    (allowOctaveError || (targetNote.tr === 1 && Math.abs(diffSemis) === 12))
+    (allowOctaveError || (octaveTolerantInstrumental && targetNote.tr === 1 && Math.abs(diffSemis) === 12))
 
   let matchKind: LiveMatchKind
   let deltaLabel: string
@@ -325,6 +327,7 @@ export function useStaffLivePreview(params: {
   keyChanges?: Array<{ bar: number; fifths: number }>
   loop: { a: number; b: number } | null
   allowOctaveError: boolean
+  octaveTolerantInstrumental: boolean
   getGeometry: () => StaffPreviewGeometrySnapshot | null
 }): StaffLivePreviewController {
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -373,6 +376,7 @@ export function useStaffLivePreview(params: {
       lineBottom: sysLines.lineBottom,
       targetNote: resolved.targetNote,
       allowOctaveError: p.allowOctaveError,
+      octaveTolerantInstrumental: p.octaveTolerantInstrumental,
     })
 
     const s = preview.staffStepPx
@@ -440,7 +444,7 @@ export function useStaffLivePreview(params: {
     if (liveRef.current && liveRef.current.pitch !== null) {
       refresh()
     }
-  }, [params.semis, params.songTranspose, params.fifths, params.keyChanges, params.allowOctaveError, params.melody, refresh])
+  }, [params.semis, params.songTranspose, params.fifths, params.keyChanges, params.allowOctaveError, params.octaveTolerantInstrumental, params.melody, refresh])
 
   return useMemo(
     () => ({
@@ -506,6 +510,7 @@ export interface ScoreViewProps {
   keyChanges?: Array<{ bar: number; fifths: number }>
   loop: { a: number; b: number } | null
   allowOctaveError?: boolean
+  octaveTolerantInstrumental?: boolean
   onBarClick?: (bar: number, shift: boolean) => void
   onLoopSelect?: (barA: number, barB: number) => void
   anchor?: number
@@ -634,6 +639,7 @@ const ScoreView = forwardRef<ScoreHandle, ScoreViewProps>(function ScoreView(
     keyChanges,
     loop,
     allowOctaveError = false,
+    octaveTolerantInstrumental = true,
     onBarClick,
     onLoopSelect,
     anchor = 0.30,
@@ -1001,6 +1007,7 @@ const ScoreView = forwardRef<ScoreHandle, ScoreViewProps>(function ScoreView(
     keyChanges,
     loop,
     allowOctaveError,
+    octaveTolerantInstrumental,
     getGeometry: () => {
       const L = layoutRef.current
       if (!L || !L.ticks.length) return null

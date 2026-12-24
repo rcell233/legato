@@ -420,14 +420,15 @@ export class NoteJudge {
 
     // Accumulate active non-paused play time once the user has started playing
     if (this.hasFirstUserNote && !this.waitingNote) {
-      if (this.lastAdvanceTimeSec !== null) {
-        const dtSource = currentSourceTimeSec - this.lastAdvanceTimeSec
-        const dtWall = dtSource / Math.max(0.25, this.config.rate)
-        if (dtWall > 0 && dtWall <= 2.0) {
-          this.activePlaySec += dtWall
+      // A timestamped input may lead the delayed expiry clock. Never count that
+      // interval twice. Pauses, loops and explicit seeks reset the baseline.
+      if (this.lastAdvanceTimeSec === null || currentSourceTimeSec > this.lastAdvanceTimeSec) {
+        if (this.lastAdvanceTimeSec !== null) {
+          const dtWall = (currentSourceTimeSec - this.lastAdvanceTimeSec) / Math.max(0.25, this.config.rate)
+          if (dtWall <= 2) this.activePlaySec += dtWall
         }
+        this.lastAdvanceTimeSec = currentSourceTimeSec
       }
-      this.lastAdvanceTimeSec = currentSourceTimeSec
     }
 
     // Wait mode: stop at the first unjudged non-grace note whose onset has arrived

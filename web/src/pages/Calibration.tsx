@@ -25,7 +25,11 @@ import {
   type VerifyMetronomeState,
 } from '../midi'
 import { midiName } from '../lib/theory'
-import { useSettings } from '../state'
+import { presetById } from '../lib/instruments'
+import { useSettings, type Settings } from '../state'
+import { InputSwitch, MicPanel } from '../components/InputPanel'
+import { useMicrophone } from '../input/useMicrophone'
+import { micPerformanceTime } from '../input/clock'
 
 const PATCHES = [
   'Alto Sax · Breath',
@@ -42,7 +46,26 @@ function clamp(v: number, lo: number, hi: number): number {
 }
 
 export default function Calibration() {
-  const { s, set, setMidiConnectedName } = useSettings()
+  const { input } = useSettings()
+  if (input.mode === 'listen') {
+    return <div className="page fade-in" style={{ maxWidth: 1080 }}>
+      <h1 className="page-title">音频延迟校准</h1>
+      <p className="page-sub">仅听谱无需校准。选择 MIDI 或麦克风后，可以按拍测量并验证延迟。</p>
+      <InputSwitch />
+    </div>
+  }
+  return <CalibrationSession key={input.mode === 'mic' ? 'mic:' + input.deviceId : 'midi'} />
+}
+
+function CalibrationSession() {
+  const { s: base, set: update, setMidiConnectedName, input, setInput } = useSettings()
+  const usingMic = input.mode === 'mic'
+  const writtenShift = usingMic ? presetById(base.instrumentPreset).writtenTranspose : 0
+  const s = usingMic ? { ...base, latencyMs: input.micLatencyMs } : base
+  const set = (p: Partial<Settings>) => {
+    if (usingMic && p.latencyMs != null) setInput({ micLatencyMs: p.latencyMs, calibrated: true })
+    else update(p)
+  }
 
   const [midiStatus, setMidiStatus] = useState<MidiAccessStatus | null>(null)
   const [breathLevel, setBreathLevel] = useState(0)
@@ -99,9 +122,19 @@ export default function Calibration() {
     return ctxRef.current
   }
 
+  const microphone = useMicrophone(ensureAudioCtx, (edge, ctx) => {
+    if (edge.type !== 'noteon') return
+    const time = micPerformanceTime(edge.time, ctx)
+    if (calibRef.current?.getProgress().running) calibRef.current.recordTap(time)
+    else if (verifierRef.current?.getState().running) verifierRef.current.recordAttack(time, edge.pitch)
+  }, () => {
+    calibRef.current?.stop()
+    verifierRef.current?.stop()
+  })
+
   useEffect(() => {
-    const midi = new MidiInputManager(() => ensureAudioCtx())
-    const synth = new MonitorSynth(() => ensureAudioCtx())
+    const midi = usingMic ? null : new MidiInputManager(() => ensureAudioCtx())
+    const synth = usingMic ? null : new MonitorSynth(() => ensureAudioCtx())
     const calib = new LatencyCalibrator(() => ensureAudioCtx())
     const verifier = new LatencyVerifier(() => ensureAudioCtx(), () => latencyMsRef.current)
 
@@ -110,33 +143,33 @@ export default function Calibration() {
     calibRef.current = calib
     verifierRef.current = verifier
 
-    const unsubStatus = midi.subscribeStatus((st) => {
+    const unsubStatus = midi?.subscribeStatus((st) => {
       setMidiStatus(st)
       setMidiConnectedName(st.devices[0]?.name ?? null)
     })
-    const unsubEv = midi.onEvent((ev) => {
+    const unsubEv = midi?.onEvent((ev) => {
       if (ev.type === 'breath') {
         setBreathLevel(ev.value)
       } else if (ev.type === 'noteon') {
         setLastNoteName(midiName(ev.pitch))
       }
     })
-    const unsubMon = synth.connectMidiInput(midi)
+    const unsubMon = midi && synth ? synth.connectMidiInput(midi) : null
     const unsubCalib = calib.subscribe((p) => setCalibProg(p))
     const unsubVerify = verifier.subscribe((vs) => setVerifyState(vs))
 
-    midi.requestAccess().catch(() => {})
+    void midi?.reconnect()
 
     return () => {
-      unsubStatus()
-      unsubEv()
-      unsubMon()
+      unsubStatus?.()
+      unsubEv?.()
+      unsubMon?.()
       unsubCalib()
       unsubVerify()
       calib.dispose()
       verifier.dispose()
-      synth.dispose()
-      midi.dispose()
+      synth?.dispose()
+      midi?.dispose()
       ctxRef.current?.close().catch(() => {})
       ctxRef.current = null
     }
@@ -187,6 +220,8 @@ export default function Calibration() {
       return
     }
 
+    if (usingMic && !microphone.live) return
+    if (usingMic) microphone.mic.reset()
     const beforeMs = s.latencyMs
     setAppliedBanner(null)
     try {
@@ -196,12 +231,12 @@ export default function Calibration() {
         clicks: recordBeats,
         bpm,
         midi: midiRef.current ?? undefined,
-        listenSpaceKey: true,
+        listenSpaceKey: !usingMic,
       })
       if (res.validSamples >= 3) {
         setPrevLatencyMs(beforeMs)
         set({ latencyMs: res.medianMs })
-        setAppliedBanner(`已自动更新延迟补偿：${beforeMs} ms → ${res.medianMs} ms`)
+        setAppliedBanner(`已更新延迟补偿 · ${beforeMs} ms → ${res.medianMs} ms`)
       }
     } catch {
       // handled via progress state
@@ -221,10 +256,11 @@ export default function Calibration() {
     if (verifyState.running) {
       verifier.stop()
     } else {
+      if (usingMic && !microphone.live) return
       await verifier.start({
         bpm,
         midi: midiRef.current ?? undefined,
-        listenSpaceKey: true,
+        listenSpaceKey: !usingMic,
       })
     }
   }
@@ -268,15 +304,15 @@ export default function Calibration() {
     <div className="page fade-in" style={{ maxWidth: 1080 }}>
       <div className="page-head">
         <div>
-          <div className="eyebrow">声卡缓冲 · 耳机传输 · 电吹管响应</div>
+          <div className="eyebrow">{usingMic ? '耳机播放 · 麦克风拾音' : '耳机播放 · MIDI 输入'}</div>
           <h1 className="page-title">音频延迟校准</h1>
           <div className="page-sub">
-            带有充足就位时间与 1~2 小节预热节拍；测出「听到节拍 → 吹响电吹管 → 信号回到软件」的真实往返延迟，并支持开节拍器实时验证。
+            {usingMic ? '先戴好耳机并开启麦克风。按拍短吹一个音，测量从听见节拍到识别起音的整体偏差。' : '跟随节拍吹奏电吹管或按下琴键，测量设备的响应延迟，再用节拍器验证。'}
           </div>
         </div>
 
         <div className="cal-hero-stat card">
-          <div className="faint" style={{ fontSize: 11.5 }}>当前生效延迟补偿</div>
+          <div className="faint" style={{ fontSize: 11.5 }}>{usingMic && !input.calibrated ? '麦克风初始补偿 · 待校准' : '当前生效延迟补偿'}</div>
           <div className="row" style={{ alignItems: 'baseline', gap: 4 }}>
             <span className="display num" style={{ fontSize: 34, lineHeight: 1, color: 'var(--accent)' }}>
               {s.latencyMs}
@@ -291,7 +327,14 @@ export default function Calibration() {
         </div>
       </div>
 
-      {insecureBlocked && (
+      <section className="card cal-setup-card">
+        <div className="input-head">
+          <h2 className="section-title" style={{ fontSize: 18 }}>演奏输入</h2>
+          <InputSwitch disabled={calibProg?.running || verifyState.running} />
+        </div>
+        {usingMic && <MicPanel control={microphone} locked={calibProg?.running || verifyState.running} />}
+      </section>
+      {!usingMic && insecureBlocked && (
         <div className="lan-warn-banner" style={{ marginBottom: 16 }}>
           <TriangleAlert size={16} style={{ color: 'var(--warn)', flexShrink: 0, marginTop: 2 }} />
           <div style={{ flex: 1 }}>
@@ -311,7 +354,7 @@ export default function Calibration() {
 
       {/* 1. Pre-flight Input & Tempo Setup Bar */}
       <section className="card cal-setup-card">
-        <div className="cal-setup-row">
+        {!usingMic && <div className="cal-setup-row">
           <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
             <span
               className="dot"
@@ -324,7 +367,7 @@ export default function Calibration() {
               {connected ? `电吹管 / MIDI 已连接：${devices.map((d) => d.name).join(', ')}` : '未连接 MIDI 设备（支持键盘空格键 / 屏幕拍击）'}
             </span>
             <button className="btn ghost sm" onClick={() => midiRef.current?.requestAccess()}>
-              <RefreshCw size={12} />刷新
+              <RefreshCw size={12} />{connected ? '刷新' : '连接 MIDI'}
             </button>
           </div>
 
@@ -366,7 +409,7 @@ export default function Calibration() {
               )}
             </div>
           </div>
-        </div>
+        </div>}
 
         <div className="cal-params-bar">
           <div className="cal-param-item">
@@ -438,12 +481,12 @@ export default function Calibration() {
               <h2 className="section-title" style={{ fontSize: 20, margin: 0 }}>第一步 · 跟随预热节拍吹奏校准</h2>
             </div>
             <p className="faint" style={{ margin: '6px 0 0', fontSize: 12.5 }}>
-              点击开始后先给你 <b>1.2 秒时间拿稳电吹管</b>，随后响起柔和的 <b>{warmupBeats} 拍预热木鱼声</b>（可只听或提前跟吹热身），紧接着进入清脆的 <b>{recordBeats} 拍正式采样</b>，每拍用干脆的「Tu」吐音吹任意一个音（或按键盘空格键）。
+              开始后有 <b>1.2 秒</b>准备时间和 <b>{warmupBeats} 拍</b>预热。正式采样 <b>{recordBeats} 拍</b>，每拍短吹一次，音与音之间留出停顿。{usingMic ? '只检测麦克风起音，至少 3 个有效拍才会应用补偿。' : '也可按空格键或拍击按钮。'}
             </p>
           </div>
 
           <div className="row" style={{ gap: 10 }}>
-            {calibProg?.running && (
+            {!usingMic && calibProg?.running && (
               <button
                 type="button"
                 className="btn"
@@ -459,6 +502,7 @@ export default function Calibration() {
               type="button"
               className={`btn ${calibProg?.running ? '' : 'primary'}`}
               style={{ height: 38, padding: '0 18px', fontSize: 13.5 }}
+              disabled={usingMic && !microphone.live}
               onClick={(e) => handleStartOrStopCalib(e.currentTarget)}
             >
               {calibProg?.running ? (
@@ -480,7 +524,7 @@ export default function Calibration() {
         <div className={`cal-phase-banner phase-${phase}`}>
           {phase === 'idle' && (
             <div className="row" style={{ justifyContent: 'space-between', width: '100%', flexWrap: 'wrap', gap: 8 }}>
-              <span>准备就绪：点击右上角「开始校准」，无需慌张抢第一拍，会有整整 {warmupBeats} 拍预热给你找节奏。</span>
+              <span>{usingMic && !microphone.live ? '请先开启麦克风，确认能识别到单音后再开始校准。' : `点击「开始校准」，听完 ${warmupBeats} 拍预热后再跟吹。`}</span>
               <span className="faint num">当前速度 {bpm} BPM（每拍 {Math.round(60000 / bpm)} ms）</span>
             </div>
           )}
@@ -488,7 +532,7 @@ export default function Calibration() {
           {phase === 'ready' && (
             <div className="row" style={{ justifyContent: 'space-between', width: '100%' }}>
               <span style={{ fontWeight: 600, color: 'var(--accent)' }}>
-                请双手拿好电吹管、含稳吹嘴就位… 即将响起预热拍！
+                请拿好乐器，准备听预热拍。
               </span>
               <span className="tag accent">就位准备中</span>
             </div>
@@ -529,7 +573,7 @@ export default function Calibration() {
                 {calibProg.error ? (
                   <>
                     <TriangleAlert size={15} style={{ color: 'var(--warn)' }} />
-                    <span style={{ color: 'var(--warn)', fontWeight: 500 }}>{calibProg.error}</span>
+                    <span style={{ color: 'var(--warn)', fontWeight: 500 }}>{usingMic ? '未检测到有效起音，请检查试音电平并按拍短吹。' : calibProg.error}</span>
                   </>
                 ) : (
                   <>
@@ -561,7 +605,9 @@ export default function Calibration() {
               </div>
 
               <div className="row" style={{ gap: 8 }}>
-                {calibProg.result.validSamples > 0 && calibProg.result.validSamples < 3 && (
+                {usingMic && calibProg.result.validSamples > 0 && calibProg.result.validSamples < 3 &&
+                  <span className="muted">有效拍不足 3 个，已保留原补偿，请重新校准。</span>}
+                {!usingMic && calibProg.result.validSamples > 0 && calibProg.result.validSamples < 3 && (
                   <button
                     className="btn sm primary"
                     onClick={() => {
@@ -692,7 +738,7 @@ export default function Calibration() {
             </div>
 
             <div className="row" style={{ gap: 8 }}>
-              {verifyState.running && (
+              {!usingMic && verifyState.running && (
                 <button
                   type="button"
                   className="btn sm"
@@ -707,6 +753,7 @@ export default function Calibration() {
               <button
                 type="button"
                 className={`btn sm ${verifyState.running ? '' : 'primary'}`}
+                disabled={usingMic && !microphone.live}
                 onClick={(e) => handleToggleVerify(e.currentTarget)}
               >
                 {verifyState.running ? (
@@ -800,7 +847,7 @@ export default function Calibration() {
                   </span>
                 </div>
               ) : (
-                <span className="faint" style={{ fontSize: 12.5 }}>等待吹奏或按空格键测试…</span>
+                <span className="faint" style={{ fontSize: 12.5 }}>{usingMic ? '等待麦克风起音…' : '等待吹奏或按空格键测试…'}</span>
               )}
 
               {verifyState.lastRawMs !== null && (
@@ -813,7 +860,7 @@ export default function Calibration() {
             {verifyState.recentHits.length > 0 && (
               <div className="row" style={{ justifyContent: 'space-between', marginTop: 10, flexWrap: 'wrap', gap: 8 }}>
                 <div className="row" style={{ gap: 5, flexWrap: 'wrap' }}>
-                  <span className="faint" style={{ fontSize: 11.5 }}>最近跟拍：</span>
+                  <span className="faint" style={{ fontSize: 11.5 }}>最近跟拍{writtenShift ? '（记谱音）' : ''}</span>
                   {verifyState.recentHits.map((h) => (
                     <span
                       key={h.id}
@@ -823,7 +870,7 @@ export default function Calibration() {
                         background: Math.abs(h.compMs) <= strictnessHit ? 'var(--good-soft)' : 'var(--surface-3)',
                       }}
                     >
-                      {h.pitch !== null ? `${midiName(h.pitch)} ` : ''}
+                      {h.pitch !== null ? `${midiName(h.pitch + writtenShift)} ` : ''}
                       {h.compMs >= 0 ? '+' : ''}{h.compMs}ms
                     </span>
                   ))}
@@ -859,10 +906,10 @@ export default function Calibration() {
               type="range"
               className="range"
               min={0}
-              max={300}
+              max={400}
               step={1}
-              value={Math.min(300, s.latencyMs)}
-              style={{ '--p': `${(Math.min(300, s.latencyMs) / 300) * 100}%` } as React.CSSProperties}
+              value={Math.min(400, s.latencyMs)}
+              style={{ '--p': `${(Math.min(400, s.latencyMs) / 400) * 100}%` } as React.CSSProperties}
               onChange={(e) => set({ latencyMs: Number(e.target.value) })}
             />
             <div className="row" style={{ justifyContent: 'space-between', marginTop: 10, flexWrap: 'wrap', gap: 6 }}>
@@ -874,12 +921,12 @@ export default function Calibration() {
                 <button className="btn sm" onClick={() => set({ latencyMs: clamp(s.latencyMs + 5, 0, 400) })}>+5</button>
                 <button className="btn sm" onClick={() => set({ latencyMs: clamp(s.latencyMs + 10, 0, 400) })}>+10</button>
               </div>
-              <button className="btn ghost sm" onClick={() => set({ latencyMs: 38 })}>
-                重置 38ms
+              <button className="btn ghost sm" onClick={() => usingMic ? setInput({ micLatencyMs: 50, calibrated: false }) : set({ latencyMs: 38 })}>
+                重置为 {usingMic ? 50 : 38} ms
               </button>
             </div>
             <p className="faint" style={{ fontSize: 11.5, margin: '8px 0 0', lineHeight: 1.5 }}>
-              提示：有线耳机 + USB 电吹管常见范围在 <b>25 ~ 65 ms</b>；若使用蓝牙耳机或无线音频接收器，延迟通常在 <b>120 ~ 260 ms</b>（强烈建议吹管练习使用有线耳机）。
+              建议使用有线耳机。更换耳机、声卡或输入设备后，请重新校准。
             </p>
           </div>
 
@@ -912,7 +959,7 @@ export default function Calibration() {
               <HelpCircle size={13} />这个数值是怎么算出来的？
             </div>
             <p className="faint" style={{ fontSize: 11.5, margin: '5px 0 0', lineHeight: 1.55 }}>
-              系统按高精度音频硬件时钟记录每一拍「音频渲染发声」与「收到你电吹管 MIDI 起音」的时间差，自动用中位数绝对偏差（MAD）剔除偶发手误的一两拍，取剩余拍的<b>中位数</b>。练习判分时会自动把你的起音时间戳往回平移该毫秒数，从而抵消声卡与耳机延迟。
+              系统根据音频时钟测量节拍与{usingMic ? '麦克风识别的起音' : 'MIDI 起音或拍击'}的间隔，剔除离群采样后取中位数。测量包含个人跟拍习惯，可用验证节拍器复核。
             </p>
           </div>
         </section>

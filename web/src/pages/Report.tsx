@@ -17,6 +17,9 @@ import type { SessionReportDTO, SessionsListResponse, SessionSummaryDTO } from '
 import { dateLabel } from '../data/progress'
 import { Cover } from '../components/ui'
 import { fmtTime } from '../lib/util'
+import { inputLabel } from '../input/preferences'
+import { presetById } from '../lib/instruments'
+import { midiName, parseKey, transposeKey } from '../lib/theory'
 import { useSettings } from '../state'
 
 export default function Report() {
@@ -169,7 +172,7 @@ export default function Report() {
         <div className="card" style={{ padding: 52, textAlign: 'center', display: 'grid', gap: 12, justifyItems: 'center' }}>
           <div className="display" style={{ fontSize: 24 }}>还没有练习记录</div>
           <div className="muted" style={{ fontSize: 13.5, maxWidth: 440, lineHeight: 1.65 }}>
-            纯听歌不会产生 0% 垃圾记录。接上电吹管吹奏一段（≥8 音且 ≥10 秒），或在声学乐器练习后记一笔，记录便会自动出现在这里。
+            用麦克风或 MIDI 跟谱练习，演奏至少 8 个音、持续 10 秒，并覆盖 4 个小节或 40% 的目标音符后可保存成绩。手动打卡只记时长。
           </div>
           <Link to="/library" className="btn primary" style={{ marginTop: 8 }}>
             <LibraryIcon size={15} />去曲库选歌
@@ -207,6 +210,7 @@ export default function Report() {
                   <span style={{ minWidth: 0 }}>
                     <span className="title ellipsis">{ses.song?.title || ses.songId}</span>
                     <span className="sub ellipsis">
+                      {!isAcoustic && ses.inputKind && inputLabel(ses.inputKind, ses.acousticInstrument) + ' · '}
                       {ses.sectionLabel ? `${ses.sectionLabel} · ` : ''}
                       第 {(ses.barStart ?? 0) + 1}–{Math.max((ses.barStart ?? 0) + 1, ses.barEnd ?? 1)} 小节
                     </span>
@@ -215,7 +219,7 @@ export default function Report() {
                 <span className="num">{ses.tempoPct}%</span>
                 <span>
                   {isAcoustic ? (
-                    <span className="tag accent">声学练习</span>
+                    <span className="tag accent">手动打卡</span>
                   ) : (
                     <span
                       className="num"
@@ -231,7 +235,7 @@ export default function Report() {
                 </span>
                 <span className="faint num" style={{ fontSize: 12 }}>
                   {isAcoustic
-                    ? '无 MIDI 打卡'
+                    ? '只记时长'
                     : ses.meanDevMs == null
                       ? '—'
                       : Math.abs(ses.meanDevMs) < 15
@@ -312,10 +316,14 @@ export function SessionDebriefBody({
   const accVal = ses.accuracy != null ? (ses.accuracy > 1 ? ses.accuracy : ses.accuracy * 100) : null
   const barErrors = detail.barErrors ?? []
   const confusions = detail.pitchConfusions ?? []
+  // Recorded pitches already include playback transposition and the reading octave.
+  const shift = ses.inputKind === 'mic' ? presetById(ses.instrument).writtenTranspose : 0
+  const written = shift !== 0 && confusions.every(cf => cf.expectedMidi != null && cf.playedMidi != null)
+  const fifths = transposeKey(parseKey(detail.song.key), shift + ses.keyOffset).fifths
 
   // Compute 1-line rush/drag timing insight
   const timingInsight = (() => {
-    if (isAcoustic) return '声学练习记录（无 MIDI 判分）— 已计入练习时长与日历。'
+    if (isAcoustic) return '手动打卡已计入练习时长与日历。'
     const dev = Math.round(ses.meanDevMs || 0)
     const worstBeat = [...(detail.beatPositionStats ?? [])]
       .filter((x) => (x.count ?? 1) > 0)
@@ -368,9 +376,11 @@ export function SessionDebriefBody({
         <div>
           <div className="faint" style={{ fontSize: 12 }}>
             {ses.daysAgo != null ? dateLabel(ses.daysAgo) : '本次'} · 速度 {ses.tempoPct}% · {fmtTime(ses.durationSec || 0)}
+            {!isAcoustic && ses.inputKind && ' · ' + inputLabel(ses.inputKind, ses.acousticInstrument)}
+            {ses.inputKind === 'mic' && !!ses.readingOctave && (ses.readingOctave > 0 ? ' · 高八度' : ' · 低八度')}
           </div>
           {isAcoustic ? (
-            <div className="display" style={{ fontSize: 28, marginTop: 4 }}>声学打卡</div>
+            <div className="display" style={{ fontSize: 28, marginTop: 4 }}>手动打卡</div>
           ) : (
             <div className="row" style={{ gap: 14, marginTop: 4, alignItems: 'baseline' }}>
               <span className="display num" style={{ fontSize: 38, lineHeight: 1 }}>
@@ -424,23 +434,28 @@ export function SessionDebriefBody({
       {/* 2. Pitch / Octave Confusions */}
       {!isAcoustic && (
         <section className="debrief-sec">
-          <div className="eyebrow" style={{ marginBottom: 8 }}>2 · 音高 / 八度混淆</div>
+          <div className="eyebrow" style={{ marginBottom: 8 }}>
+            2 · 音高 / 八度混淆{ses.inputKind === 'mic' && (written ? '（记谱音）' : '（实音）')}
+          </div>
           {confusions.length > 0 ? (
             <div className="confusion">
               {confusions.slice(0, 5).map((cf, i) => (
                 <div key={`${cf.expected}-${cf.played}-${i}`} className="cf-row compact">
                   <span className="cf-notes">
-                    <b>{cf.expected}</b>
+                    <b>{written ? midiName(cf.expectedMidi! + shift, fifths) : cf.expected}</b>
                     <span className="faint">→</span>
-                    <b style={{ color: 'var(--bad)' }}>{cf.played}</b>
+                    <b style={{ color: 'var(--bad)' }}>{written ? midiName(cf.playedMidi! + shift, fifths) : cf.played}</b>
                   </span>
-                  <span className="faint ellipsis" style={{ fontSize: 12 }}>{cf.reason || '留意指法 / 八度键'}</span>
+                  <span className="faint" style={{ fontSize: 12 }}>
+                    {written && <span style={{ display: 'block' }}>实音 {cf.expected} → {cf.played}</span>}
+                    {cf.reason || '留意指法与八度'}
+                  </span>
                   <span className="num cf-n">×{cf.count}</span>
                 </div>
               ))}
             </div>
           ) : (
-            <div className="faint" style={{ fontSize: 12.5 }}>本次没有重复错音或八度混淆，指法很稳。</div>
+            <div className="faint" style={{ fontSize: 12.5 }}>本次没有记录到错音或八度混淆。</div>
           )}
         </section>
       )}

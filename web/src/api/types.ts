@@ -383,8 +383,14 @@ export interface CreateSessionResponse {
   progress?: SongProgressDTO | null
 }
 
+interface PerformanceInput {
+  inputKind?: import('../input/preferences').RecordedInput
+  acousticInstrument?: string
+  readingOctave?: -12 | 0 | 12
+}
+
 export interface SessionReportDTO {
-  session: {
+  session: PerformanceInput & {
     id: number | string
     songId: string
     startedAt?: number
@@ -421,7 +427,7 @@ export interface SessionReportDTO {
   sections?: { id: string; label: string; bar0: number; bar1: number }[]
   timingHistogram: number[]
   beatPositionStats: { label: string; meanDevMs: number; accuracy: number; count?: number }[]
-  pitchConfusions: { expected: string; played: string; count: number; reason?: string }[]
+  pitchConfusions: { expected: string; played: string; expectedMidi?: number; playedMidi?: number; count: number; reason?: string }[]
   history: { sessionId?: string; daysAgo: number; acc: number; speed: number }[]
   nextSteps: { title: string; detail: string; bar0?: number; bar1?: number; tempo?: number }[]
   deltaAccuracy?: number | null
@@ -446,7 +452,7 @@ export interface KeyProgressDTO {
   sections: SecProgressDTO[]
 }
 
-export interface RunLogDTO {
+export interface RunLogDTO extends PerformanceInput {
   sessionId?: number | string
   daysAgo: number
   time: string
@@ -454,7 +460,7 @@ export interface RunLogDTO {
   range: string
   tempo: number
   keyOffset: number
-  acc: number
+  acc: number | null
   record?: string | null
   guide: number
   memory: boolean
@@ -469,7 +475,7 @@ export interface NextStepDTO {
   bar1?: number
 }
 
-export interface SessionSummaryDTO {
+export interface SessionSummaryDTO extends PerformanceInput {
   id: number | string
   songId: string
   song?: SongDTO
