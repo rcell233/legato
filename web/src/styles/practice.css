@@ -1399,21 +1399,16 @@
   border-color: transparent;
   box-shadow: 0 2px 8px -2px color-mix(in srgb, var(--accent) 55%, transparent);
 }
-.ws-track-prog {
-  height: 22px;
+.ws-track-prog.dd-field {
+  height: 24px;
   width: 98px;
-  padding: 0 4px;
-  border-radius: 6px;
-  border: 1px solid var(--line);
+  gap: 3px;
+  padding: 0 5px 0 8px;
   background: var(--surface);
   color: var(--text-2);
   font-size: 11px;
-  cursor: pointer;
-  outline: none;
-  flex-shrink: 0;
-  text-overflow: ellipsis;
-  transition: border-color var(--dur), color var(--dur);
 }
+.ws-track-prog .dd-chev { width: 11px; }
 .ws-track-prog:hover,
 .ws-track-prog:focus {
   border-color: var(--line-2);

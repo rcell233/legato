@@ -27,19 +27,9 @@ import {
 import { midiName } from '../lib/theory'
 import { presetById } from '../lib/instruments'
 import { useSettings, type Settings } from '../state'
-import { InputSwitch, MicPanel } from '../components/InputPanel'
+import { InputSwitch, MicPanel, MonitorPatchSelect } from '../components/InputPanel'
 import { useMicrophone } from '../input/useMicrophone'
 import { micPerformanceTime } from '../input/clock'
-
-const PATCHES = [
-  'Alto Sax · Breath',
-  'Tenor Sax · Breath',
-  'Soprano Sax',
-  'Flute',
-  'Warm Lead',
-  'Synth Lead',
-  'Lyricon',
-]
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v))
@@ -395,18 +385,7 @@ function CalibrationSession() {
               >
                 <i />
               </button>
-              {s.monitorSynth && (
-                <select
-                  className="select"
-                  style={{ minWidth: 148, height: 28, fontSize: 12 }}
-                  value={s.monitorPatch}
-                  onChange={(e) => set({ monitorPatch: e.target.value })}
-                >
-                  {PATCHES.map((p) => (
-                    <option key={p} value={p}>{p}</option>
-                  ))}
-                </select>
-              )}
+              {s.monitorSynth && <MonitorPatchSelect />}
             </div>
           </div>
         </div>}

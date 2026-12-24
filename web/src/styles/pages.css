@@ -278,6 +278,8 @@
 .set-icon { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); flex-shrink: 0; }
 .set-body { display: grid; }
 .set-row { display: grid; grid-template-columns: 230px 1fr; gap: 18px; align-items: center; padding: 13px 0; border-top: 1px solid var(--line); }
+.set-row .dd-field { width: min(100%, 210px); }
+.cal-setup-row .dd-field { width: min(100%, 166px); height: 30px; font-size: 12px; }
 
 .inst-preset-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 2px 0 14px; }
 .inst-preset-card {

@@ -1,6 +1,11 @@
 import type { MidiInputManager } from './MidiInputManager'
 import type { CalibrationProgress, CalibrationResult } from './types'
 
+// The calibration listener runs in capture phase, before a dropdown's own shortcuts.
+function handlesSpace(target: EventTarget | null) {
+  const el = target as HTMLElement | null
+  return el?.tagName === 'INPUT' || el?.tagName === 'TEXTAREA' || el?.getAttribute?.('role') === 'combobox'
+}
 export interface CalibrationStartOptions {
   /** Preparation delay in seconds before warm-up beat 1 sounds (default 1.2s) */
   prepDelaySec?: number
@@ -180,8 +185,7 @@ export class LatencyCalibrator {
     if (options?.listenSpaceKey !== false && typeof window !== 'undefined') {
       this.keyDownListener = (e: KeyboardEvent) => {
         if (e.code === 'Space') {
-          const target = e.target as HTMLElement | null
-          if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return
+          if (handlesSpace(e.target)) return
           e.preventDefault()
           e.stopPropagation()
           if (!e.repeat) {
@@ -191,8 +195,7 @@ export class LatencyCalibrator {
       }
       this.keyUpListener = (e: KeyboardEvent) => {
         if (e.code === 'Space') {
-          const target = e.target as HTMLElement | null
-          if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return
+          if (handlesSpace(e.target)) return
           e.preventDefault()
           e.stopPropagation()
         }
@@ -545,8 +548,7 @@ export class LatencyVerifier {
     if (options?.listenSpaceKey !== false && typeof window !== 'undefined') {
       this.keyDownListener = (e: KeyboardEvent) => {
         if (e.code === 'Space') {
-          const target = e.target as HTMLElement | null
-          if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return
+          if (handlesSpace(e.target)) return
           e.preventDefault()
           e.stopPropagation()
           if (!e.repeat) {
@@ -559,8 +561,7 @@ export class LatencyVerifier {
       }
       this.keyUpListener = (e: KeyboardEvent) => {
         if (e.code === 'Space') {
-          const target = e.target as HTMLElement | null
-          if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return
+          if (handlesSpace(e.target)) return
           e.preventDefault()
           e.stopPropagation()
         }

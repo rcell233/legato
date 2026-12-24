@@ -16,9 +16,10 @@
 .mic-field, .mic-controls, .mic-level, .mic-badge { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .mic-field { color: var(--text-2); font-size: 13px; }
 .mic-field > span { flex: 0 0 62px; }
-.mic-field .select, .mic-field input[type=range] { flex: 1; min-width: 0; width: 0; }
-.mic-field .select { height: 34px; font-size: 12.5px; text-overflow: ellipsis; }
-.mic-field input[type=range] { accent-color: var(--accent); }
+.mic-field .dd-field, .mic-field input[type=range] { flex: 1; min-width: 0; width: 0; }
+.mic-field .dd-field { height: 34px; }
+.mic-field .range { height: 22px; margin: 0; background-size: 100% 4px; background-repeat: no-repeat; background-position: center; }
+.mic-field .range:disabled { opacity: .5; }
 .mic-field input[type=range]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .seg.input-switch button:disabled, .ws-input-pop .seg button:disabled { cursor: not-allowed; opacity: .5; }
 .mic-field output { flex: 0 0 52px; text-align: right; }
@@ -60,7 +61,7 @@
 .compact .mic-notes strong { font-size: 18px; }
 .compact .mic-setup, .compact .mic-readout { gap: 8px; }
 .compact .mic-field, .compact .mic-help { font-size: 11.5px; }
-.compact .mic-field .select { height: 29px; }
+.compact .mic-field .dd-field { height: 30px; }
 .ws-device-pop.ws-input-pop {
   width: min(376px, calc(100vw - 24px)); max-height: min(calc(100dvh - 84px), 810px);
   overflow-y: auto; overscroll-behavior: contain;
@@ -116,7 +117,7 @@
   .workspace .ws-top .ws-midi-dot-btn { padding-inline: 6px; font-size: 11px; }
   .workspace .ws-tp-time { min-width: 56px; font-size: 10px; }
   .workspace .ws-transport .ws-tp-chip { min-width: 0; padding-inline: 6px; }
-  .workspace .ws-audio-group svg { display: none; }
+  .workspace .ws-audio-group svg:not(.dd-chev) { display: none; }
   .workspace .ws-tp-right .ws-src-seg button { padding-inline: 4px; }
   .device-shell .inst-preset-grid { grid-template-columns: 1fr; }
   .device-shell .cal-tune-card .seg { flex-wrap: wrap; border-radius: 14px; }

@@ -6,6 +6,7 @@ import { presetById } from '../lib/instruments'
 import { micUnavailable, type Microphone } from '../input/Microphone'
 import type { MicrophoneControl } from '../input/useMicrophone'
 import { acousticById, acousticInstruments, notationText } from '../input/preferences'
+import { Select } from './Select'
 import '../styles/input.css'
 
 export function InputSwitch({ disabled = false }: { disabled?: boolean }) {
@@ -22,22 +23,48 @@ export function InputSwitch({ disabled = false }: { disabled?: boolean }) {
   )
 }
 
+const monitorPatches = [
+  'Alto Sax · Breath', 'Tenor Sax · Breath', 'Soprano Sax', 'Flute', 'Warm Lead', 'Synth Lead', 'Lyricon',
+].map(value => ({ value, label: value }))
+
+export function MonitorPatchSelect() {
+  const { s, set } = useSettings()
+  return (
+    <Select
+      variant="field"
+      ariaLabel="内置监听音色"
+      value={s.monitorPatch}
+      onChange={monitorPatch => set({ monitorPatch })}
+      options={monitorPatches}
+      menuMinWidth={192}
+    />
+  )
+}
+
+const instrumentOptions = acousticInstruments.map(p => ({
+  value: p.id,
+  label: p.name,
+  hint: p.id === 'clarinet' || p.id === 'trumpet' ? '+2 半音' : notationText(p.preset),
+}))
+
 export function AcousticSelect({ disabled = false }: { disabled?: boolean }) {
   const { input, setInput } = useSettings()
   return (
-    <label className="mic-field">
+    <div className="mic-field">
       <span>原声乐器</span>
-      <select className="select" value={input.instrument} disabled={disabled} onChange={e => {
-        const profile = acousticById(e.target.value)
-        if (profile) setInput({ instrument: profile.id })
-      }}>
-        {acousticInstruments.map(p =>
-          <option value={p.id} key={p.id}>
-            {p.name} · {p.id === 'clarinet' || p.id === 'trumpet' ? '+2 半音' : notationText(p.preset)}
-          </option>,
-        )}
-      </select>
-    </label>
+      <Select
+        variant="field"
+        ariaLabel="原声乐器"
+        value={input.instrument}
+        disabled={disabled}
+        options={instrumentOptions}
+        menuMinWidth={226}
+        onChange={id => {
+          const profile = acousticById(id)
+          if (profile) setInput({ instrument: profile.id })
+        }}
+      />
+    </div>
   )
 }
 
@@ -115,16 +142,23 @@ export function MicPanel({ control, compact = false, locked = false, fifths = -1
       navigator.mediaDevices.removeEventListener?.('devicechange', refresh)
     }
   }, [unavailable, live])
+  const micOptions = devices.map((d, i) => ({ value: d.deviceId, label: d.label || `麦克风 ${i + 1}` }))
+  if (input.deviceId && !devices.some(d => d.deviceId === input.deviceId)) {
+    micOptions.unshift({ value: input.deviceId, label: '上次选择的麦克风' })
+  }
+  micOptions.unshift({ value: '', label: '系统默认' })
   const detailed = (
     <div className="mic-tweaks">
       <label className="mic-field"><span>拾音门限</span>
-        <input type="range" min={-70} max={-25} disabled={locked || pending} value={input.gateDb}
+        <input type="range" className="range" min={-70} max={-25} disabled={locked || pending} value={input.gateDb}
+          style={{ ['--p' as never]: `${(input.gateDb + 70) / 45 * 100}%` }}
           onChange={e => setInput({ gateDb: Number(e.target.value) })} />
         <output className="num">{input.gateDb} dB</output>
       </label>
       <div className="mic-help">弱音漏检时向左调，环境音误触时向右调。</div>
       <label className="mic-field"><span>参考 A4</span>
-        <input type="range" min={430} max={450} disabled={locked || pending} value={input.referenceHz}
+        <input type="range" className="range" min={430} max={450} disabled={locked || pending} value={input.referenceHz}
+          style={{ ['--p' as never]: `${(input.referenceHz - 430) * 5}%` }}
           onChange={e => setInput({ referenceHz: Number(e.target.value) })} />
         <output className="num">{input.referenceHz} Hz</output>
       </label>
@@ -135,15 +169,18 @@ export function MicPanel({ control, compact = false, locked = false, fifths = -1
     <div className={`mic-panel${compact ? ' compact' : ''}`}>
       <div className="mic-setup">
         <AcousticSelect disabled={locked || pending} />
-        <label className="mic-field">
+        <div className="mic-field">
           <span>麦克风</span>
-          <select className="select" disabled={locked || pending || !!unavailable}
-            value={input.deviceId} onChange={e => setInput({ deviceId: e.target.value, calibrated: false, micLatencyMs: 50 })}>
-            <option value="">系统默认</option>
-            {input.deviceId && !devices.some(d => d.deviceId === input.deviceId) && <option value={input.deviceId}>上次选择的麦克风</option>}
-            {devices.map((d, i) => <option value={d.deviceId} key={d.deviceId}>{d.label || `麦克风 ${i + 1}`}</option>)}
-          </select>
-        </label>
+          <Select
+            variant="field"
+            ariaLabel="麦克风"
+            disabled={locked || pending || !!unavailable}
+            value={input.deviceId}
+            options={micOptions}
+            menuMinWidth={226}
+            onChange={deviceId => setInput({ deviceId, calibrated: false, micLatencyMs: 50 })}
+          />
+        </div>
         <div className="mic-help">请戴耳机，单音吹奏。原始声音只在本机处理，不录音、不回放。练习时仅提交评测结果。</div>
         <div className="mic-controls">
           <button className={`btn sm ${!live && !pending ? 'primary' : ''}`} onClick={toggle} disabled={!!unavailable}

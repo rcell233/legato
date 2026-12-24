@@ -25,7 +25,8 @@ import {
   type MidiAccessStatus,
 } from '../midi'
 import { useSettings } from '../state'
-import { InputSwitch, MicPanel } from '../components/InputPanel'
+import { InputSwitch, MicPanel, MonitorPatchSelect } from '../components/InputPanel'
+import { Select } from '../components/Select'
 import { useMicrophone } from '../input/useMicrophone'
 import {
   INSTRUMENT_PRESETS,
@@ -39,16 +40,6 @@ const DEVICE_PRESETS: { name: string; breathCC: BreathCCMode; monitorSynth: bool
   { name: 'Roland Aerophone AE-20', breathCC: 'CC2', monitorSynth: false },
   { name: 'Roland Aerophone AE-30', breathCC: 'CC2', monitorSynth: false },
   { name: 'MIDI 键盘 (通用)', breathCC: 'Velocity', monitorSynth: true },
-]
-
-const PATCHES = [
-  'Alto Sax · Breath',
-  'Tenor Sax · Breath',
-  'Soprano Sax',
-  'Flute',
-  'Warm Lead',
-  'Synth Lead',
-  'Lyricon',
 ]
 
 export default function Settings() {
@@ -194,6 +185,7 @@ export default function Settings() {
   }
 
   const devices = midiStatus?.devices ?? []
+  const selectedDevice = devices.find(d => d.id === s.device || d.name === s.device)
   const connected = devices.length > 0
   const isSecure = midiStatus?.isSecureContext ?? (typeof window !== 'undefined' ? window.isSecureContext : true)
   const insecureBlocked = Boolean(midiStatus?.insecureContextBlocked || !isSecure)
@@ -309,16 +301,21 @@ export default function Settings() {
         )}
 
         <Row label="已连接 MIDI 输入">
-          <select
-            className="select"
-            value={s.device || 'all'}
-            onChange={(e) => set({ device: e.target.value === 'all' ? '' : e.target.value })}
-          >
-            <option value="all">全部 MIDI 设备 ({devices.length})</option>
-            {devices.map((d) => (
-              <option key={d.id} value={d.name}>{d.name}</option>
-            ))}
-          </select>
+          <Select
+            variant="field"
+            ariaLabel="已连接 MIDI 输入"
+            value={selectedDevice?.id ?? ''}
+            options={[
+              { value: '', label: `全部 MIDI 设备 (${devices.length})` },
+              ...devices.map(d => ({ value: d.id, label: d.name })),
+            ]}
+            onChange={id => {
+              const selected = devices.find(d => d.id === id)
+              // Preserve name-based profiles, disambiguating identical device names by ID.
+              const duplicate = selected && devices.some(d => d.id !== id && d.name === selected.name)
+              set({ device: duplicate ? id : selected?.name ?? '' })
+            }}
+          />
           <button className="btn sm ghost" onClick={() => midiRef.current?.requestAccess()}>
             <RefreshCw size={13} />{midiStatus?.state === 'granted' ? '刷新设备' : '连接 MIDI'}
           </button>
@@ -362,9 +359,7 @@ export default function Settings() {
           <Switch on={s.monitorSynth} onChange={(v) => set({ monitorSynth: v })} />
           {s.monitorSynth && (
             <>
-              <select className="select" value={s.monitorPatch} onChange={(e) => set({ monitorPatch: e.target.value })}>
-                {PATCHES.map((p) => <option key={p} value={p}>{p}</option>)}
-              </select>
+              <MonitorPatchSelect />
               <button className="btn sm" onClick={testMonitor}>
                 <Volume2 size={13} />试听
               </button>

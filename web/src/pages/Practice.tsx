@@ -82,10 +82,17 @@ import { midiName, parseKey, prettyKey, transposeKey } from '../lib/theory'
 import { fmtTime } from '../lib/util'
 import { useSettings } from '../state'
 import { AcousticSelect, InputSwitch, MicBadge, MicPanel } from '../components/InputPanel'
+import { Select } from '../components/Select'
 import { acousticById, notationText, type RecordedInput } from '../input/preferences'
 import { micPerformanceTime, micSourceTime } from '../input/clock'
 import { useMicrophone } from '../input/useMicrophone'
 
+const programOptions = CURATED_GM_OPTIONS.map(({ program, label }) => ({ value: String(program), label }))
+
+function optionsForProgram(current: number | null) {
+  if (current == null || programOptions.some(o => o.value === String(current))) return programOptions
+  return [{ value: String(current), label: gmProgramLabel(current) }, ...programOptions]
+}
 interface SongMidiTrackPref {
   programOverride?: number | null
   volume?: number
@@ -3359,7 +3366,6 @@ function SongWorkspaceInner({
                           const isGuideOn = isGuideSolo || synthGuideVol > 0
                           const isGuideDimmed = !isGuideOn || (Boolean(soloTrack) && !isGuideSolo)
                           const guideSliderPct = isGuideSolo ? Math.max(75, synthGuideVol) : synthGuideVol
-                          const hasPresetInList = CURATED_GM_OPTIONS.some((o) => o.program === guideProgram)
                           return (
                             <div className={`ws-track-row pinned ${isGuideDimmed ? 'muted' : ''}`}>
                               <button
@@ -3389,22 +3395,15 @@ function SongWorkspaceInner({
                               >
                                 S
                               </button>
-                              <select
+                              <Select
+                                variant="field"
                                 className="ws-track-prog"
-                                aria-label="谱面主旋律音色"
+                                ariaLabel="谱面主旋律音色"
                                 title="切换谱面主旋律音色"
                                 value={String(guideProgram)}
-                                onChange={(e) => updateGuideProgram(Number(e.target.value))}
-                              >
-                                {!hasPresetInList && (
-                                  <option value={guideProgram}>{gmProgramLabel(guideProgram)}</option>
-                                )}
-                                {CURATED_GM_OPTIONS.map((opt) => (
-                                  <option key={opt.program} value={opt.program}>
-                                    {opt.label}
-                                  </option>
-                                ))}
-                              </select>
+                                options={optionsForProgram(guideProgram)}
+                                onChange={value => updateGuideProgram(Number(value))}
+                              />
                               <input
                                 type="range"
                                 className="range ws-track-vol"
@@ -3461,23 +3460,19 @@ function SongWorkspaceInner({
                                 S
                               </button>
                               {!tr.drum ? (
-                                <select
+                                <Select
+                                  variant="field"
                                   className={`ws-track-prog ${tr.programOverride != null ? 'overridden' : ''}`}
-                                  aria-label={`${tr.name} 音色`}
+                                  ariaLabel={`${tr.name} 音色`}
                                   title={`原轨：${gmProgramLabel(tr.program)}（点击切换 GM 音色）`}
                                   value={tr.programOverride == null ? '' : String(tr.programOverride)}
-                                  onChange={(e) => {
-                                    const raw = e.target.value
-                                    updateTrackProgram(tr.name, raw === '' ? null : Number(raw))
-                                  }}
-                                >
-                                  <option value="">原轨 · {gmProgramLabel(tr.program)}</option>
-                                  {CURATED_GM_OPTIONS.map((opt) => (
-                                    <option key={opt.program} value={opt.program}>
-                                      {opt.label}
-                                    </option>
-                                  ))}
-                                </select>
+                                  options={[
+                                    { value: '', label: `原轨 · ${gmProgramLabel(tr.program)}` },
+                                    ...optionsForProgram(tr.programOverride),
+                                  ]}
+                                  menuMinWidth={192}
+                                  onChange={raw => updateTrackProgram(tr.name, raw === '' ? null : Number(raw))}
+                                />
                               ) : (
                                 <span className="ws-track-drum-tag">打击乐</span>
                               )}
