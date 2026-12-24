@@ -46,6 +46,7 @@ export class Microphone {
   private statusListeners = new Set<() => void>()
   private frameListeners = new Set<() => void>()
   private idleTimer: number | undefined
+  private cancelLoad?: () => void
   onEdge?: (edge: MicEdge, ctx: AudioContext) => void
   onStop?: () => void
 
@@ -75,21 +76,39 @@ export class Microphone {
     const attempt = ++this.attempt
     const valid = () => attempt === this.attempt
     const fail = (message: string) => { if (valid()) this.stop(message) }
-    this.publish({ phase: 'requesting', message: '请在浏览器中允许使用麦克风' })
+    this.publish({ phase: 'requesting', message: '正在加载音高识别模块…' })
     try {
       const ctx = getContext()
       this.ctx = ctx
       if (ctx.state !== 'running') await ctx.resume()
       if (!valid()) return
       if (!ctx.audioWorklet) return fail('当前页面不能运行拾音模块，请用 HTTPS 或 localhost 打开。')
+      // A cold worker download can take much longer than our real-time latency
+      // budget. Start both modules first so no microphone frames queue up.
+      const worker = new Worker(new URL('./pitch.worker.ts', import.meta.url), { type: 'module' })
+      this.worker = worker
+      const ready = new Promise<void>(resolve => {
+        this.cancelLoad = resolve
+        worker.onmessage = ({ data }) => { if (data.ready) resolve() }
+      })
+      worker.onerror = () => fail('音高识别模块加载失败。请检查网络后重试。')
+      this.idleTimer = window.setTimeout(() => fail('音高识别模块加载超时。请检查网络后重试。'), 20000)
       if (!modules.has(ctx)) {
         modules.set(ctx, ctx.audioWorklet.addModule(captureURL).catch(err => {
           modules.delete(ctx)
           throw err
         }))
       }
-      await modules.get(ctx)
+      try {
+        await Promise.all([ready, modules.get(ctx)])
+      } catch {
+        return fail('拾音模块加载失败。请检查网络和浏览器支持后重试。')
+      }
       if (!valid()) return
+      this.cancelLoad = undefined
+      window.clearTimeout(this.idleTimer)
+      worker.onerror = () => fail('音高分析已中断，请重新开启麦克风。')
+      this.publish({ phase: 'requesting', message: '请在浏览器中允许使用麦克风' })
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           channelCount: { ideal: 1 }, echoCancellation: false,
@@ -106,15 +125,13 @@ export class Microphone {
       if (!track || track.readyState === 'ended') return fail('未找到可用的麦克风。请检查连接后重试。')
       track.onended = () => fail('麦克风连接已断开，请检查设备后重新开启。')
       track.onmute = () => fail('麦克风被系统静音，请恢复输入后重新开启。')
-      this.worker = new Worker(new URL('./pitch.worker.ts', import.meta.url), { type: 'module' })
-      this.worker.onerror = () => fail('音高分析已中断，请重新开启麦克风。')
       this.source = ctx.createMediaStreamSource(stream)
       this.node = new AudioWorkletNode(ctx, 'legato-capture', {
         numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 1, channelCountMode: 'explicit',
       })
       this.node.onprocessorerror = () => fail('音频采集已中断，请重新开启麦克风。')
       const channel = new MessageChannel()
-      this.worker.onmessage = ({ data }: MessageEvent<{ frame: PitchFrame; generation: number }>) => {
+      worker.onmessage = ({ data }: MessageEvent<{ frame: PitchFrame; generation: number }>) => {
         if (!valid() || data.generation !== this.generation) return
         this.watchdog(fail)
         if (ctx.currentTime - data.frame.time > 0.35) {
@@ -125,7 +142,7 @@ export class Microphone {
         for (const edge of data.frame.edges) this.onEdge?.(edge, ctx)
       }
       const { gateDb, referenceHz } = prefs
-      this.worker.postMessage({ port: channel.port1, sampleRate: ctx.sampleRate, options: { gateDb, referenceHz },
+      worker.postMessage({ port: channel.port1, sampleRate: ctx.sampleRate, options: { gateDb, referenceHz },
         time: ctx.currentTime, generation: ++this.generation }, [channel.port1])
       this.node.port.postMessage({ port: channel.port2 }, [channel.port2])
       this.source.connect(this.node)
@@ -147,11 +164,11 @@ export class Microphone {
   }
 
   configure({ gateDb, referenceHz }: AnalyzerOptions) {
-    this.worker?.postMessage({ options: { gateDb, referenceHz } })
+    if (this.status.phase === 'live') this.worker?.postMessage({ options: { gateDb, referenceHz } })
   }
 
   reset() {
-    if (!this.worker || !this.ctx) return
+    if (this.status.phase !== 'live' || !this.worker || !this.ctx) return
     this.worker.postMessage({ generation: ++this.generation, time: this.ctx.currentTime })
     this.meter(null)
   }
@@ -160,6 +177,8 @@ export class Microphone {
     ++this.attempt
     window.clearTimeout(this.idleTimer)
     const live = this.status.phase === 'live'
+    this.cancelLoad?.()
+    this.cancelLoad = undefined
     this.stream?.getTracks().forEach(t => {
       t.onended = t.onmute = null
       t.stop()

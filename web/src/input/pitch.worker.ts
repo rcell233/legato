@@ -37,3 +37,6 @@ self.onmessage = ({ data }) => {
     lastMeter = clipUntil = -1
   }
 }
+
+// Signal readiness only once all detector code and the port handler are installed.
+self.postMessage({ ready: true })

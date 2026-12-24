@@ -32,7 +32,9 @@ export function AcousticSelect({ disabled = false }: { disabled?: boolean }) {
         if (profile) setInput({ instrument: profile.id })
       }}>
         {acousticInstruments.map(p =>
-          <option value={p.id} key={p.id}>{p.name} · {notationText(p.preset)}</option>,
+          <option value={p.id} key={p.id}>
+            {p.name} · {p.id === 'clarinet' || p.id === 'trumpet' ? '+2 半音' : notationText(p.preset)}
+          </option>,
         )}
       </select>
     </label>
@@ -62,7 +64,7 @@ function MicMeter({ mic, live, fifths }: { mic: Microphone; live: boolean; fifth
   const centered = cents != null && Math.abs(cents) <= 10
   const db = Math.round(frame?.db ?? -100)
   const status = !live ? '开启后试吹一个长音' : frame?.clipped ? '输入过强，请远离麦克风'
-    : db < input.gateDb ? '等待吹奏' : !note ? '请保持单音' : centered ? '音准稳定' : cents! > 0 ? '偏高' : '偏低'
+    : db < input.gateDb ? '等待吹奏' : !note ? '请保持单音' : centered ? '音准居中' : cents! > 0 ? '偏高' : '偏低'
   const tone = frame?.clipped ? 'var(--bad)' : note && centered ? 'var(--good)' : 'var(--accent)'
   return (
     <div className="mic-meter" aria-label="麦克风试音">
@@ -72,7 +74,7 @@ function MicMeter({ mic, live, fifths }: { mic: Microphone; live: boolean; fifth
           <strong style={{ color: tone }}>{note ? signed(cents!) + ' ¢' : '—'}</strong>
           <span>{status}</span>
         </div>
-        <div><span>实音</span><strong>{note ? midiName(pitch!, -1) : '—'}</strong></div>
+        <div><span>实音</span><strong>{note ? midiName(pitch!, shift ? -1 : fifths) : '—'}</strong></div>
       </div>
       <div className="mic-tuning" aria-hidden>
         {note && <i style={{ left: Math.min(100, Math.max(0, 50 + cents!)) + '%', backgroundColor: tone }} />}
@@ -90,7 +92,7 @@ function MicMeter({ mic, live, fifths }: { mic: Microphone; live: boolean; fifth
   )
 }
 
-export function MicPanel({ control, compact = false, locked = false, fifths = 0 }: {
+export function MicPanel({ control, compact = false, locked = false, fifths = -1 }: {
   control: MicrophoneControl; compact?: boolean; locked?: boolean; fifths?: number
 }) {
   const { input, setInput } = useSettings()
